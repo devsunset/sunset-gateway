@@ -15,12 +15,12 @@
 | `DATABASE_URL` | PostgreSQL 접속 문자열. 없으면 메모리 저장소 | 없음 |
 | `REDIS_URL` | Redis 접속 문자열. 없으면 메모리 폴백 | 없음 |
 | `JWT_SECRET` | 관리자 토큰 서명과 저장 키 암호화의 기준 비밀값 | 개발용 기본값(운영 필수 교체) |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 최초 관리자 부트스트랩 | `admin` / 없음(없으면 생성 안 함, 셋업 스크립트가 생성) |
-| `SEED_DEMO` | 샘플 라우트·데모 클라이언트 시드 여부. `true`를 명시할 때만 시드(full-setup `.env`는 켜 둠) | `false` |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 최초 관리자 부트스트랩 | `admin` / 없음(없으면 생성 안 함, 설치 스크립트가 생성) |
+| `SEED_DEMO` | 샘플 라우트·데모 클라이언트 시드 여부. `true`를 명시할 때만 시드(install `.env`는 켜 둠) | `false` |
 | `SAMPLE_SERVICE_URL` | 샘플 서비스 주소(시드 라우트 업스트림) | `http://localhost:8281` |
 | `GATEWAY_PORT` / `CONSOLE_PORT` / `CLIENT_TEST_PORT` / `SAMPLE_PORT` | 각 앱 포트(호스트 기준, compose 내부 포트는 고정) | 8280 / 3200 / 3201 / 8281 |
 | `NGINX_HOST_PORT` / `POSTGRES_HOST_PORT` / `REDIS_HOST_PORT` | compose 호스트 포트 | 8088 / 55432 / 56379 |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | compose·Quadlet PostgreSQL 초기 계정 | `sunset_gateway` / `sunset` / 없음(셋업 스크립트가 생성) |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | compose·Quadlet PostgreSQL 초기 계정 | `sunset_gateway` / `sunset` / 없음(설치 스크립트가 생성) |
 | `HOST` / `PORT` | 게이트웨이 바인딩 주소 / `GATEWAY_PORT` 없을 때의 포트 | `0.0.0.0` / 8280 |
 | `JWT_EXPIRES_IN` / `JWT_ISSUER` / `JWT_AUDIENCE` | 관리자 토큰 수명·발급자·대상 | `8h` / `sunset-gateway` / `sunset-gateway-console` |
 | `METRICS_TOKEN` | `/metrics` Bearer 토큰. 비우면 루프백에서만 허용 | 없음 |

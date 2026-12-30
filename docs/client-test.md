@@ -28,7 +28,7 @@ CLI(28단계)는 SSE와 미니 부하까지 포함합니다.
 게이트웨이와 샘플 서비스가 먼저 떠 있어야 합니다.
 
 ```bash
-./full-setup.sh        # Windows: full-setup.bat
+./install.sh        # Windows: install.bat
 ```
 
 또는 개발 모드로 각각 띄웁니다.
@@ -395,7 +395,7 @@ curl "http://localhost:8280/api/logs?requestId=sunset-cli-a236ae-010" \
 
 | 증상 | 원인 후보 | 조치 |
 | --- | --- | --- |
-| 연결 거부, 헬스 단계 실패 | 게이트웨이가 안 떠 있음 | `npm run dev:gateway` 또는 full-setup 실행, `--base-url` 확인 |
+| 연결 거부, 헬스 단계 실패 | 게이트웨이가 안 떠 있음 | `npm run dev:gateway` 또는 install 실행, `--base-url` 확인 |
 | 세션 발급 401 `API_KEY_INVALID` | API 키가 틀렸거나 클라이언트 비활성 | 콘솔에서 클라이언트 상태와 키 확인. 데모 키는 로컬 시드에서만 유효 |
 | 400, 평문/암호문 거부 | 라우트 `encryptionMode`와 호출 방식 불일치 | `required` 라우트는 본문 전체 암호화 필수, `off` 라우트는 암호문 거부. 콘솔에서 모드 확인 |
 | 404, 없는 라우트 | 슬러그 오타 또는 라우트 꺼짐 | `--route` 값과 콘솔 라우트 목록 확인 |

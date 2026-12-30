@@ -14,15 +14,15 @@
 
 ## 진행 중
 - 전수 재감사 통합: 설치·문서·배포 정의 정합성 수정 반영, 커밋·푸시와 CI 확인 대기
-- 다음은 사용자 PC full-setup 실행 확인
+- 다음은 사용자 PC install 실행 확인
 
 ## 완료 추가
 - 4/7 전면 재구현: 게이트웨이·콘솔·샘플·SDK·배포·CI·문서 병렬 구현 완료
-- 5/7 Pod 배포 정의: compose·Containerfile·Kubernetes·Helm·Quadlet·full-setup (실기동은 CI 검증)
+- 5/7 Pod 배포 정의: compose·Containerfile·Kubernetes·Helm·Quadlet·install (실기동은 CI 검증)
 - 6/7 통합 검수: 타입검사·테스트 39개·빌드 통과, 로컬 실스택 핵심 흐름 실측, 전 화면 캡쳐 검수 후 결함 6건 수정·재캡쳐
 
 ## 남은 것
-- 사용자 PC에서 full-setup 실행 확인, 실기기·Kubernetes 실클러스터 검증
+- 사용자 PC에서 install 실행 확인, 실기기·Kubernetes 실클러스터 검증
 - 외부 AI 실호출 검증(키 필요)
 - Kotlin SDK 본체는 Android 앱 빌드로 컴파일 검증됨. 예제 파일은 미포함
 
@@ -31,7 +31,7 @@
   Helm 렌더링은 CI에서 검증한다.
 
 ## 다음 보고 지점
-- 전수 재감사 통합 후 CI 전체 통과와 사용자 PC full-setup 실행 결과
+- 전수 재감사 통합 후 CI 전체 통과와 사용자 PC install 실행 결과
 
 ## 고도화 기준 (사용자 추가 지시 2026-12-30)
 기존 소스를 그대로 옮기지 않는다. 구현 내용을 파악해 잘못된 부분은 고치고, 개선할 부분은 상용 제품 기준으로 고도화까지 한다.
@@ -43,7 +43,7 @@
 - 평문 설정 파일 → 환경 변수 + .env.example만 추적
 - 중복 UI 2벌·단일 파일 1,076줄 → 모듈 분리, 코드 가이드
 - 지원 종료 의존성 → 최신 안정 버전, 라이선스 검사 CI
-- 테스트·CI·컨테이너 없음 → 전수 테스트, CI, Pod 배포, 원클릭 셋업
+- 테스트·CI·컨테이너 없음 → 전수 테스트, CI, Pod 배포, 원클릭 설치
 - 게이트웨이 당연 기능: 헬스체크, 서킷브레이커, 재시도, 타임아웃, rate limit, API 키/인증 정책, 요청 추적 ID, 메트릭, 감사 로그
 
 ## CI 결과
@@ -88,7 +88,7 @@
   플레이그라운드 v2 실호출 성공, 콘솔 오류 0건.
 - 통합 중 수정: 문서·스모크·벤치 AAD/필드 형식/백업 엔드포인트를
   실제 구현 계약으로 정정, 벤치 페이로드 유효 JSON화.
-- 미검증: 사용자 PC full-setup.bat, Kubernetes 실클러스터·Quadlet·TLS,
+- 미검증: 사용자 PC install.bat, Kubernetes 실클러스터·Quadlet·TLS,
   Kotlin 컴파일, 외부 AI 실호출, PostgreSQL/Redis 실스택(CI compose가 검증).
 
 ## 3차 클라이언트 테스트 고도화 (2026-12-30)
@@ -98,9 +98,9 @@
 - Android 앱 clients/android: Kotlin+Compose, 전체 15단계, assembleDebug 빌드 검증, CI 빌드 잡 추가.
 - CLI scripts/client-test.mjs: 시나리오 9종, 전체 28/28 실측, 추적 ID로 콘솔 로그 연결.
 - 게이트웨이 CORS 메서드(PUT/PATCH/DELETE)·노출 헤더 확장, Kotlin SDK KDoc 컴파일 버그 수정.
-- compose·Containerfile·Kubernetes·Helm·Quadlet·full-setup·CI에 클라이언트 테스트 앱 포함,
+- compose·Containerfile·Kubernetes·Helm·Quadlet·install·CI에 클라이언트 테스트 앱 포함,
   콘솔 메뉴에서 클라이언트 테스트로 링크.
-- 미검증: Android 에뮬레이터/실기기 실행·화면 캡쳐, 사용자 PC full-setup.bat.
+- 미검증: Android 에뮬레이터/실기기 실행·화면 캡쳐, 사용자 PC install.bat.
 
 ## 4차 게이트웨이 코어 Go 교체 (2026-12-30)
 - 게이트웨이 코어를 Node(Fastify)에서 Go 단일 정적 바이너리로 재작성해 교체.
@@ -108,7 +108,7 @@
 - 같은 조건 실측: 처리량 2~4.8배, 부하 후 RSS 310MB → 28MB
   (docs/performance.md의 Node vs Go 비교).
 - CI에 Go vet·테스트가 추가됐고, Android 빌드 잡을 포함해 5개 잡 구성이다.
-- 설치·문서 전수 재감사: full-setup 양쪽, compose·Quadlet·Kubernetes·
+- 설치·문서 전수 재감사: install 양쪽, compose·Quadlet·Kubernetes·
   Helm·nginx 정의, 문서·README·사용설명서와 실제 동작(Go 코어, 클라이언트
   테스트 웹/HTML/Android/CLI, 암호화 v2 경량화, 포트, 데모 흐름)을 대조해
   낡은 내용과 배포 정의 불일치를 수정했다.
@@ -126,6 +126,6 @@
   재감사에서 찾은 결함(SSRF 경합 창, AI 주소 검사 우회, 관리자 쿠키
   업스트림 유출, 메모리 누수, 모바일 표 깨짐, 첫 비밀번호 변경 후
   토큰 미교체 등)을 전부 수정했다.
-- 미검증: 사용자 PC full-setup.bat 실제 실행, Android 실기기 실행,
+- 미검증: 사용자 PC install.bat 실제 실행, Android 실기기 실행,
   Kubernetes 실클러스터·Helm 설치·Quadlet systemd 기동, TLS 실적용,
   외부 AI 실호출, 실제 PostgreSQL·Redis 로컬 기동(CI compose가 검증).

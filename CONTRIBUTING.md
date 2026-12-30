@@ -15,7 +15,7 @@ npm run dev:console    # 콘솔 http://localhost:3200
 npm run dev:sample     # 샘플 http://localhost:8281
 ```
 
-전체를 컨테이너로 확인하려면 `./full-setup.sh`(Windows는 `full-setup.bat`)를
+전체를 컨테이너로 확인하려면 `./install.sh`(Windows는 `install.bat`)를
 실행하십시오. 자세한 배포 방법은 [docs/deployment.md](docs/deployment.md)에 있습니다.
 
 ## 작업 규칙
@@ -43,7 +43,7 @@ bash scripts/check-legacy.sh
 node scripts/check-licenses.mjs
 node --check scripts/bench.mjs
 node --check scripts/load-test.mjs
-bash -n full-setup.sh
+bash -n install.sh
 for script in scripts/*.sh; do bash -n "$script"; done
 ```
 

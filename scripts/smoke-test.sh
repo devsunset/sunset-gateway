@@ -37,7 +37,7 @@ if [ -f "$ROOT/.env" ]; then
 fi
 ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
 if [ -z "${ADMIN_PASSWORD:-}" ]; then
-  echo "ADMIN_PASSWORD가 필요합니다. full-setup으로 .env를 만들거나 환경 변수로 지정하십시오." >&2
+  echo "ADMIN_PASSWORD가 필요합니다. install으로 .env를 만들거나 환경 변수로 지정하십시오." >&2
   exit 1
 fi
 command -v curl >/dev/null || { echo "curl이 필요합니다." >&2; exit 1; }

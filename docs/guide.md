@@ -7,7 +7,7 @@ http://localhost:3200 이고, nginx를 경유하면 http://localhost:8088 입니
 
 ### 로그인
 
-셋업 스크립트(`full-setup.sh` / `full-setup.bat`)가 출력한 관리자 아이디와
+설치 스크립트(`install.sh` / `install.bat`)가 출력한 관리자 아이디와
 최초 비밀번호로 로그인합니다. 최초 비밀번호는 `.env`의 `ADMIN_PASSWORD`에도
 있지만, 변경한 뒤에는 그 값이 더 이상 로그인 비밀번호가 아닙니다.
 첫 로그인 후에는 비밀번호 변경이 강제되니, 안내에 따라 새 비밀번호로 바꾸십시오.

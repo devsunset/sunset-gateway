@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SUNSET GATEWAY 원클릭 셋업 (Linux / macOS / Windows Git Bash)
+# SUNSET GATEWAY 원클릭 설치 (Linux / macOS / Windows Git Bash)
 #
 # 클론 후 이 스크립트 하나로:
 #   Podman 확인·설치 시도 -> 머신 시작(필요 시) -> compose 제공자 탐색
@@ -9,10 +9,10 @@
 # 자동으로 다시 시도합니다. 여러 번 실행해도 안전합니다(멱등).
 #
 # 사용법:
-#   ./full-setup.sh            설치 또는 재기동
-#   ./full-setup.sh --reset    기존 데이터(볼륨)와 .env를 지우고 새로 설치
+#   ./install.sh            설치 또는 재기동
+#   ./install.sh --reset    기존 데이터(볼륨)와 .env를 지우고 새로 설치
 #                              (확인 프롬프트에서 기본값은 취소입니다)
-#   ./full-setup.sh --yes      확인 프롬프트 없이 진행(--reset과 함께 사용)
+#   ./install.sh --yes      확인 프롬프트 없이 진행(--reset과 함께 사용)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -38,9 +38,9 @@ for arg in "$@"; do
   esac
 done
 
-log() { echo "[full-setup] $*"; }
-warn() { echo "[full-setup] 주의: $*" >&2; }
-die() { echo "[full-setup] 실패: $*" >&2; exit 1; }
+log() { echo "[install] $*"; }
+warn() { echo "[install] 주의: $*" >&2; }
+die() { echo "[install] 실패: $*" >&2; exit 1; }
 
 random_secret() {
   # $1 = 바이트 수. 영숫자만 남겨 URL·셸에서 안전하게 씁니다.
@@ -226,7 +226,7 @@ ensure_env() {
     die "비밀값 생성에 실패했습니다. openssl이 있는지 확인하십시오."
   fi
   cat > "$ENV_FILE" <<EOF
-# SUNSET GATEWAY 로컬 설정 - full-setup이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
+# SUNSET GATEWAY 로컬 설정 - install이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
 POSTGRES_DB=sunset_gateway
 POSTGRES_USER=sunset
 POSTGRES_PASSWORD=$postgres_password
@@ -378,7 +378,7 @@ SUNSET GATEWAY가 실행 중입니다.
   데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
              -> 콘솔 요청 로그·모니터링에서 호출 기록 확인
   종료:      ${COMPOSE[*]} -f $COMPOSE_FILE --env-file $ENV_FILE down
-  데이터까지 삭제: ./full-setup.sh --reset
+  데이터까지 삭제: ./install.sh --reset
 ================================================================
 EOF
 }
@@ -392,7 +392,7 @@ main() {
     print_result
   else
     show_diagnostics
-    die "자동 복구 후에도 기동하지 못했습니다. 위 로그를 확인하십시오. 데이터가 꼬인 경우 ./full-setup.sh --reset 으로 새로 시작할 수 있습니다(기존 데이터 삭제)."
+    die "자동 복구 후에도 기동하지 못했습니다. 위 로그를 확인하십시오. 데이터가 꼬인 경우 ./install.sh --reset 으로 새로 시작할 수 있습니다(기존 데이터 삭제)."
   fi
 }
 

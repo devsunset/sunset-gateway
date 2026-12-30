@@ -26,7 +26,7 @@ SUNSET CMS(3000/3001)와 겹치지 않습니다. 호스트 포트는 `.env`의
 PostgreSQL·Redis 호스트 포트는 compose·Quadlet에서 루프백(127.0.0.1)에만
 바인딩됩니다. 호스트 포트를 바꾸면 `NEXT_PUBLIC_*` 주소가 빌드 시점에
 번들에 들어가므로 콘솔·클라이언트 테스트 이미지를 다시 빌드하십시오
-(full-setup 재실행이 재빌드합니다).
+(install 재실행이 재빌드합니다).
 
 ## 주요 환경 변수
 
@@ -36,7 +36,7 @@ PostgreSQL·Redis 호스트 포트는 compose·Quadlet에서 루프백(127.0.0.1
 | 변수 | 설명 |
 | --- | --- |
 | `JWT_SECRET` | 32자 이상 무작위 값. 잃으면 저장된 암호화 키를 복호화할 수 없습니다 |
-| `SEED_DEMO` | 기본값 `false`, `true`일 때만 데모 시드(full-setup `.env`는 켜 둠). 켜진 채 데모 클라이언트만 지우면 재시작 때 다시 생깁니다 |
+| `SEED_DEMO` | 기본값 `false`, `true`일 때만 데모 시드(install `.env`는 켜 둠). 켜진 채 데모 클라이언트만 지우면 재시작 때 다시 생깁니다 |
 | `CORS_ORIGINS` | 허용 오리진 쉼표 구분. 비우면 CORS 헤더 없음 |
 | `TRUST_PROXY` | nginx/Ingress 뒤에서만 `true`. compose·Quadlet 기본값은 `false`(직접 포트 공개), Kubernetes·Helm은 `true` |
 | `BODY_LIMIT_BYTES` | 요청 본문 상한. nginx·Ingress 한계와 맞추십시오 |
@@ -52,13 +52,13 @@ Quadlet 환경 파일 예제에 같은 변수가 들어 있습니다.
 
 ## Podman compose (권장, 로컬·단일 서버)
 
-### 원클릭 셋업
+### 원클릭 설치
 
 ```bash
-./full-setup.sh        # Windows: full-setup.bat
+./install.sh        # Windows: install.bat
 ```
 
-셋업 스크립트가 수행하는 일:
+설치 스크립트가 수행하는 일:
 
 1. Podman 확인, 없으면 자동 설치 시도(winget/Homebrew/패키지 관리자)
 2. macOS·Windows에서 Podman 머신 시작
@@ -75,8 +75,8 @@ compose 제공자 재탐색 후 자동으로 다시 시도합니다(최대 3회)
 기존 데이터를 지우고 새로 시작하려면:
 
 ```bash
-./full-setup.sh --reset          # 확인 프롬프트 기본값은 취소
-./full-setup.sh --reset --yes    # 비대화형
+./install.sh --reset          # 확인 프롬프트 기본값은 취소
+./install.sh --reset --yes    # 비대화형
 ```
 
 ### 수동 실행
@@ -351,7 +351,7 @@ curl http://localhost:8280/api/admin/export \
 
 ```bash
 git pull
-./full-setup.sh    # 이미지 재빌드와 재기동, 데이터와 .env는 유지
+./install.sh    # 이미지 재빌드와 재기동, 데이터와 .env는 유지
 ```
 
 스키마는 애플리케이션이 기동 시 맞춥니다. 업그레이드 전에는

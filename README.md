@@ -48,14 +48,14 @@ nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
 
 ## 빠른 시작
 
-Podman만 있으면 됩니다. 클론 후 셋업 스크립트 하나를 실행하십시오.
+Podman만 있으면 됩니다. 클론 후 설치 스크립트 하나를 실행하십시오.
 비밀값 생성, 이미지 빌드, 기동, 헬스 체크, 접속 안내까지 자동으로 수행하고,
 실패하면 기존 서비스 종료·머신 재시작·제공자 재탐색으로 자동 복구합니다.
 
 ```bash
 git clone https://github.com/devsunset/sunset-gateway.git
 cd sunset-gateway
-./full-setup.sh        # Windows: full-setup.bat
+./install.sh        # Windows: install.bat
 ```
 
 실행이 끝나면 접속 주소와 관리자 계정이 출력됩니다.
@@ -71,10 +71,10 @@ cd sunset-gateway
 | Redis | localhost:56379 |
 
 포트는 SUNSET CMS(3000/3001)와 겹치지 않게 잡았고 `.env`에서 바꿀 수 있습니다.
-관리자 비밀번호는 셋업 스크립트가 무작위로 생성해 `.env`에 저장하며,
+관리자 비밀번호는 설치 스크립트가 무작위로 생성해 `.env`에 저장하며,
 첫 로그인 후 변경이 강제됩니다. 기본 비밀번호는 소스에 없습니다.
 
-데이터까지 지우고 새로 시작하려면 `./full-setup.sh --reset`을 실행하십시오.
+데이터까지 지우고 새로 시작하려면 `./install.sh --reset`을 실행하십시오.
 확인 프롬프트의 기본값은 취소이고, 비대화형 환경에서는 `--yes`를 붙입니다.
 
 ## 데모 흐름
@@ -215,7 +215,7 @@ npm run build
 게이트웨이를 처음 실행하면 됩니다.
 개발 모드에서 콘솔까지 쓰려면 샘플 서비스도 함께 띄우고,
 `SEED_DEMO=true`를 명시해야 샘플 라우트와 데모 클라이언트가 시드됩니다
-(full-setup이 만드는 `.env`에는 켜져 있습니다).
+(install이 만드는 `.env`에는 켜져 있습니다).
 
 ## 문서
 

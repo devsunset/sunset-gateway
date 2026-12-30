@@ -77,7 +77,7 @@ jobs:
 
       - name: 셸 스크립트 문법 검사
         run: |
-          bash -n full-setup.sh
+          bash -n install.sh
           for script in scripts/*.sh; do bash -n "$script"; done
 
       - name: 벤치마크·부하 스크립트 문법 검사

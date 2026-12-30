@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
-rem SUNSET GATEWAY 원클릭 셋업 (Windows)
+rem SUNSET GATEWAY 원클릭 설치 (Windows)
 rem
 rem 클론 후 이 파일 하나로:
 rem   Podman 확인·설치 시도(winget) -> Podman 머신 시작 -> compose 제공자 탐색
@@ -11,10 +11,10 @@ rem 실패하면 기존 sunset-gateway 서비스 종료, 머신 재시작, 제�
 rem 자동으로 다시 시도합니다. 여러 번 실행해도 안전합니다(멱등).
 rem
 rem 사용법:
-rem   full-setup.bat            설치 또는 재기동
-rem   full-setup.bat --reset    기존 데이터(볼륨)와 .env를 지우고 새로 설치
+rem   install.bat            설치 또는 재기동
+rem   install.bat --reset    기존 데이터(볼륨)와 .env를 지우고 새로 설치
 rem                             (확인 프롬프트에서 기본값은 취소입니다)
-rem   full-setup.bat --yes      확인 프롬프트 없이 진행(--reset과 함께 사용)
+rem   install.bat --yes      확인 프롬프트 없이 진행(--reset과 함께 사용)
 
 cd /d "%~dp0"
 set "COMPOSE_FILE=deploy/podman/compose.yaml"
@@ -33,7 +33,7 @@ if /i "%~1"=="-h" goto show_help
 if /i "%~1"=="--yes" goto next_arg
 if /i "%~1"=="-y" goto next_arg
 if /i "%~1"=="--reset" goto next_arg
-echo [full-setup] 실패: 알 수 없는 옵션입니다: %~1 (--help 참고)
+echo [install] 실패: 알 수 없는 옵션입니다: %~1 (--help 참고)
 exit /b 2
 :next_arg
 shift
@@ -54,15 +54,15 @@ call :print_result
 exit /b 0
 
 :show_help
-echo 사용법: full-setup.bat [--reset] [--yes]
+echo 사용법: install.bat [--reset] [--yes]
 echo   --reset  기존 데이터와 .env를 삭제하고 새로 설치합니다(기본 취소 프롬프트).
 echo   --yes    확인 프롬프트 없이 진행합니다.
 exit /b 0
 
 :stack_failed
 call :show_diagnostics
-echo [full-setup] 실패: 자동 복구 후에도 기동하지 못했습니다. 위 로그를 확인하십시오.
-echo [full-setup] 데이터가 꼬인 경우 full-setup.bat --reset 으로 새로 시작할 수 있습니다(기존 데이터 삭제).
+echo [install] 실패: 자동 복구 후에도 기동하지 못했습니다. 위 로그를 확인하십시오.
+echo [install] 데이터가 꼬인 경우 install.bat --reset 으로 새로 시작할 수 있습니다(기존 데이터 삭제).
 exit /b 1
 
 :fail_exit
@@ -72,7 +72,7 @@ rem ------------------------------------------------------------------ Podman
 :ensure_podman
 where podman >nul 2>&1
 if not errorlevel 1 goto podman_found
-echo [full-setup] Podman이 없어 winget으로 자동 설치를 시도합니다.
+echo [install] Podman이 없어 winget으로 자동 설치를 시도합니다.
 where winget >nul 2>&1
 if errorlevel 1 goto podman_missing
 winget install --id RedHat.Podman --exact --accept-source-agreements --accept-package-agreements
@@ -80,29 +80,29 @@ set "PATH=%PATH%;%ProgramFiles%\RedHat\Podman"
 where podman >nul 2>&1
 if errorlevel 1 goto podman_missing
 :podman_found
-for /f "delims=" %%V in ('podman --version 2^>nul') do echo [full-setup] Podman 확인: %%V
+for /f "delims=" %%V in ('podman --version 2^>nul') do echo [install] Podman 확인: %%V
 podman info >nul 2>&1
 if not errorlevel 1 exit /b 0
-echo [full-setup] Podman 머신을 시작합니다(처음이면 초기화에 몇 분 걸릴 수 있습니다).
+echo [install] Podman 머신을 시작합니다(처음이면 초기화에 몇 분 걸릴 수 있습니다).
 podman machine init >nul 2>&1
 podman machine start
 if errorlevel 1 (
-  echo [full-setup] 실패: Podman 머신을 시작하지 못했습니다. podman machine start 를 직접 실행해 오류를 확인하십시오.
+  echo [install] 실패: Podman 머신을 시작하지 못했습니다. podman machine start 를 직접 실행해 오류를 확인하십시오.
   exit /b 1
 )
 podman info >nul 2>&1
 if errorlevel 1 (
-  echo [full-setup] 실패: Podman에 연결할 수 없습니다. podman info 출력을 확인하십시오.
+  echo [install] 실패: Podman에 연결할 수 없습니다. podman info 출력을 확인하십시오.
   exit /b 1
 )
 exit /b 0
 :podman_missing
-echo [full-setup] 실패: Podman을 자동 설치하지 못했습니다.
-echo [full-setup] https://podman.io/docs/installation 에서 설치한 뒤 새 터미널에서 다시 실행하십시오.
+echo [install] 실패: Podman을 자동 설치하지 못했습니다.
+echo [install] https://podman.io/docs/installation 에서 설치한 뒤 새 터미널에서 다시 실행하십시오.
 exit /b 1
 
 :restart_machine
-echo [full-setup] 자동 복구: Podman 머신을 재시작합니다.
+echo [install] 자동 복구: Podman 머신을 재시작합니다.
 podman machine stop >nul 2>&1
 podman machine start >nul 2>&1
 exit /b 0
@@ -133,26 +133,26 @@ exit /b 1
 :ensure_compose
 call :detect_compose
 if not errorlevel 1 (
-  echo [full-setup] compose 제공자: !COMPOSE!
+  echo [install] compose 제공자: !COMPOSE!
   exit /b 0
 )
-echo [full-setup] compose 제공자가 없어 podman-compose 자동 설치를 시도합니다.
+echo [install] compose 제공자가 없어 podman-compose 자동 설치를 시도합니다.
 where pip >nul 2>&1
 if not errorlevel 1 pip install --user podman-compose
 call :detect_compose
 if not errorlevel 1 (
-  echo [full-setup] compose 제공자: !COMPOSE!
+  echo [install] compose 제공자: !COMPOSE!
   exit /b 0
 )
 where py >nul 2>&1
 if not errorlevel 1 py -m pip install --user podman-compose
 call :detect_compose
 if not errorlevel 1 (
-  echo [full-setup] compose 제공자: !COMPOSE!
+  echo [install] compose 제공자: !COMPOSE!
   exit /b 0
 )
-echo [full-setup] 실패: compose 제공자를 찾지 못했습니다.
-echo [full-setup] pip install podman-compose 를 실행하거나 Podman을 최신으로 올린 뒤 다시 실행하십시오.
+echo [install] 실패: compose 제공자를 찾지 못했습니다.
+echo [install] pip install podman-compose 를 실행하거나 Podman을 최신으로 올린 뒤 다시 실행하십시오.
 exit /b 1
 
 rem -------------------------------------------------------------------- .env
@@ -173,7 +173,7 @@ exit /b 0
 
 :ensure_env
 if exist "%ENV_FILE%" goto env_exists
-echo [full-setup] 비밀값을 생성해 .env를 만듭니다(이 파일은 git에 올라가지 않습니다).
+echo [install] 비밀값을 생성해 .env를 만듭니다(이 파일은 git에 올라가지 않습니다).
 call :random_secret 18
 set "PG_PASSWORD=!RANDOM_SECRET!"
 call :random_secret 32
@@ -185,10 +185,10 @@ if "!JWT_VALUE!"=="" goto secret_failed
 if "!ADMIN_VALUE!"=="" goto secret_failed
 goto secret_ok
 :secret_failed
-echo [full-setup] 실패: 비밀값 생성에 실패했습니다. PowerShell 실행이 막혀 있는지 확인하십시오.
+echo [install] 실패: 비밀값 생성에 실패했습니다. PowerShell 실행이 막혀 있는지 확인하십시오.
 exit /b 1
 :secret_ok
-> "%ENV_FILE%" echo # SUNSET GATEWAY 로컬 설정 - full-setup이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
+> "%ENV_FILE%" echo # SUNSET GATEWAY 로컬 설정 - install이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
 >>"%ENV_FILE%" echo POSTGRES_DB=sunset_gateway
 >>"%ENV_FILE%" echo POSTGRES_USER=sunset
 >>"%ENV_FILE%" echo POSTGRES_PASSWORD=!PG_PASSWORD!
@@ -217,12 +217,12 @@ exit /b 1
 >>"%ENV_FILE%" echo UPLOAD_DIR=./data/uploads
 exit /b 0
 :env_exists
-echo [full-setup] 기존 .env를 재사용합니다(비밀값과 관리자 계정 유지).
+echo [install] 기존 .env를 재사용합니다(비밀값과 관리자 계정 유지).
 for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD DATABASE_URL) do (
   findstr /b /r /c:"%%K=.*change-me" "%ENV_FILE%" >nul 2>&1
   if not errorlevel 1 (
-    echo [full-setup] 실패: .env의 %%K가 예제 값^(change-me^)입니다.
-    echo [full-setup] 실제 무작위 값으로 바꾸거나, .env를 지우고 다시 실행해 자동 생성하십시오.
+    echo [install] 실패: .env의 %%K가 예제 값^(change-me^)입니다.
+    echo [install] 실제 무작위 값으로 바꾸거나, .env를 지우고 다시 실행해 자동 생성하십시오.
     exit /b 1
   )
 )
@@ -231,7 +231,7 @@ for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
   if "!READ_ENV_VALUE!"=="" (
     call :random_secret 24
     >>"%ENV_FILE%" echo %%K=!RANDOM_SECRET!
-    echo [full-setup] .env에 %%K를 새로 생성했습니다.
+    echo [install] .env에 %%K를 새로 생성했습니다.
   )
 )
 rem 새 환경 변수는 없을 때만 기본값으로 보충합니다(업그레이드 시 자동 반영).
@@ -252,13 +252,13 @@ set "ANSWER="
 set /p "ANSWER=계속하시겠습니까? [y/N] "
 if /i "!ANSWER!"=="y" goto do_reset
 if /i "!ANSWER!"=="yes" goto do_reset
-echo [full-setup] 실패: 초기화를 취소했습니다. 데이터는 그대로입니다.
+echo [install] 실패: 초기화를 취소했습니다. 데이터는 그대로입니다.
 exit /b 1
 :do_reset
-echo [full-setup] 기존 스택과 볼륨을 삭제합니다.
+echo [install] 기존 스택과 볼륨을 삭제합니다.
 if not exist "%ENV_FILE%" >"%ENV_FILE%" echo POSTGRES_PASSWORD=reset-placeholder
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down -v --remove-orphans >nul 2>&1
-if errorlevel 1 echo [full-setup] 주의: 기존 스택 종료에 실패했습니다. 볼륨이 남아 있으면 비밀번호 불일치가 날 수 있습니다.
+if errorlevel 1 echo [install] 주의: 기존 스택 종료에 실패했습니다. 볼륨이 남아 있으면 비밀번호 불일치가 날 수 있습니다.
 del /q "%ENV_FILE%"
 exit /b 0
 
@@ -283,7 +283,7 @@ if "!NX_PORT!"=="" set "NX_PORT=8088"
 call :read_env SAMPLE_PORT
 set "SM_PORT=!READ_ENV_VALUE!"
 if "!SM_PORT!"=="" set "SM_PORT=8281"
-echo [full-setup] 서비스가 응답할 때까지 기다립니다(최대 4분).
+echo [install] 서비스가 응답할 때까지 기다립니다(최대 4분).
 set /a WAITED=0
 :wait_loop
 call :http_ok "http://localhost:!GW_PORT!/ready"
@@ -296,7 +296,7 @@ call :http_ok "http://localhost:!SM_PORT!/health"
 if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!NX_PORT!/health"
 if errorlevel 1 goto wait_more
-echo [full-setup] 게이트웨이·콘솔·클라이언트 테스트·샘플·nginx 모두 응답합니다.
+echo [install] 게이트웨이·콘솔·클라이언트 테스트·샘플·nginx 모두 응답합니다.
 exit /b 0
 :wait_more
 if !WAITED! GEQ 240 exit /b 1
@@ -305,7 +305,7 @@ set /a WAITED+=3
 goto wait_loop
 
 :show_diagnostics
-echo [full-setup] 주의: 현재 스택 상태와 최근 로그입니다.
+echo [install] 주의: 현재 스택 상태와 최근 로그입니다.
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" ps
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" logs --tail=80
 exit /b 0
@@ -314,13 +314,13 @@ rem ---------------------------------------------------------------- 기동·복
 :start_stack
 set /a ATTEMPT=1
 :start_loop
-echo [full-setup] 이미지 빌드와 기동을 시도합니다(!ATTEMPT!/3). 처음에는 몇 분 걸릴 수 있습니다.
+echo [install] 이미지 빌드와 기동을 시도합니다(!ATTEMPT!/3). 처음에는 몇 분 걸릴 수 있습니다.
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" up -d --build
 if errorlevel 1 goto start_failed
 call :wait_healthy
 if not errorlevel 1 exit /b 0
 :start_failed
-echo [full-setup] 주의: 기동 또는 헬스 체크에 실패했습니다. 자동 복구를 진행합니다.
+echo [install] 주의: 기동 또는 헬스 체크에 실패했습니다. 자동 복구를 진행합니다.
 call :show_diagnostics
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down --remove-orphans >nul 2>&1
 if !ATTEMPT! GEQ 2 call :restart_machine
@@ -368,6 +368,6 @@ echo.
 echo   데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
 echo              -^> 콘솔 요청 로그·모니터링에서 호출 기록 확인
 echo   종료:      !COMPOSE! -f %COMPOSE_FILE% --env-file %ENV_FILE% down
-echo   데이터까지 삭제: full-setup.bat --reset
+echo   데이터까지 삭제: install.bat --reset
 echo ================================================================
 exit /b 0
