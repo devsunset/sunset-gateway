@@ -17,9 +17,6 @@
     "paths": {
       "@/*": [
         "./*"
-      ],
-      "@sunset/gateway-sdk": [
-        "../../sdk/typescript/src/index.ts"
       ]
     },
     "plugins": [

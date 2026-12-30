@@ -43,6 +43,9 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
+      - name: SDK 빌드 (클라이언트 테스트 타입 검사가 dist 타입을 씁니다)
+        run: npm run build -w @sunset/gateway-sdk
+
       - name: 타입 검사
         run: npm run typecheck
 
