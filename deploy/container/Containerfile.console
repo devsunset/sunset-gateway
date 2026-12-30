@@ -5,7 +5,6 @@
 FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
-COPY apps/gateway/package.json apps/gateway/package.json
 COPY apps/console/package.json apps/console/package.json
 COPY apps/sample-service/package.json apps/sample-service/package.json
 COPY sdk/typescript/package.json sdk/typescript/package.json

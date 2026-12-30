@@ -19,7 +19,7 @@
 ## 디렉터리 구조
 
 ```text
-apps/gateway          게이트웨이 코어 + 관리자 API (Fastify)
+apps/gateway          게이트웨이 코어 + 관리자 API (Go)
 apps/console          관리 콘솔 (Next.js App Router)
 apps/sample-service   샘플 업스트림
 sdk/typescript        TypeScript SDK

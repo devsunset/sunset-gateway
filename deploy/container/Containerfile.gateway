@@ -1,35 +1,21 @@
-# SUNSET GATEWAY - 게이트웨이 코어 + 관리자 API (OCI 이미지, Podman/Buildah 빌드)
+# SUNSET GATEWAY - 게이트웨이 코어 + 관리자 API (Go 단일 정적 바이너리, OCI 이미지)
 # 빌드 컨텍스트는 저장소 루트입니다.
 #   podman build -f deploy/container/Containerfile.gateway -t sunset-gateway/gateway:latest .
 
-FROM node:26-alpine AS deps
-WORKDIR /app
-COPY package.json package-lock.json* ./
-COPY apps/gateway/package.json apps/gateway/package.json
-COPY apps/console/package.json apps/console/package.json
-COPY apps/sample-service/package.json apps/sample-service/package.json
-COPY sdk/typescript/package.json sdk/typescript/package.json
-RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; \
-    else npm install --no-audit --no-fund; fi
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+COPY apps/gateway/go.mod apps/gateway/go.sum ./
+RUN go mod download
+COPY apps/gateway/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sunset-gateway .
 
-FROM node:26-alpine AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build -w @sunset/gateway
-
-FROM node:26-alpine AS runtime
-ENV NODE_ENV=production \
-    GATEWAY_PORT=8080
-WORKDIR /app
-RUN apk add --no-cache wget tini
-COPY --from=builder --chown=node:node /app/package.json ./package.json
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/apps/gateway ./apps/gateway
-COPY --from=builder --chown=node:node /app/sdk/typescript ./sdk/typescript
-USER node
+FROM alpine:3.22 AS runtime
+ENV GATEWAY_PORT=8080
+RUN apk add --no-cache wget ca-certificates \
+ && addgroup -S sunset && adduser -S -G sunset -u 10001 sunset
+COPY --from=builder /out/sunset-gateway /usr/local/bin/sunset-gateway
+USER 10001
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["npm", "run", "start", "-w", "@sunset/gateway"]
+ENTRYPOINT ["/usr/local/bin/sunset-gateway"]

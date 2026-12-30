@@ -23,7 +23,7 @@
         ▼
 nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
         ▼
-게이트웨이 코어 (Fastify, TypeScript) ── Redis (속도 제한·세션·GET 캐시)
+게이트웨이 코어 (Go, 단일 정적 바이너리) ── Redis (속도 제한·세션·GET 캐시)
         │  라우트 매핑, 인증, 속도 제한, 재시도, 서킷 브레이커, 로그
         │  업스트림 다중 등록·가중 로드밸런싱, 응답 gzip, OTLP 트레이싱
         ▼
@@ -39,7 +39,7 @@ nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
 
 | 구성 | 역할 |
 | --- | --- |
-| `apps/gateway` | 게이트웨이 코어와 관리자 API. `/gw/:slug/*` 호출 중계, 라우트·클라이언트·사용자·권한·로그·설정·AI 인사이트 관리 |
+| `apps/gateway` | 게이트웨이 코어(Go)와 관리자 API. `/gw/:slug/*` 호출 중계, 라우트·클라이언트·사용자·권한·로그·설정·AI 인사이트 관리 |
 | `apps/client-test` | 웹 클라이언트 테스트 앱(3201). 단말 시뮬레이터형 화면에서 전체 시나리오를 원클릭으로 실제 호출하고 요청·응답 원문과 홉 추적을 봅니다 |
 | `apps/console` | 관리 콘솔. 대시보드, 라우트, 클라이언트, 로그, 모니터링, 사용자·역할·권한, 설정, AI 인사이트, 플레이그라운드 |
 | `apps/sample-service` | 샘플 업스트림. 로그인, CRUD, 파일 업로드/다운로드, 에코로 설치 직후 한 바퀴 흐름 증명 |
@@ -195,11 +195,11 @@ node scripts/load-test.mjs    # 실스택 부하 (요청/초, p50/p95)
 
 ## 로컬 개발
 
-Node.js 24 이상이 필요합니다(컨테이너 이미지는 Node 26).
+Node.js 24 이상(콘솔·샘플·SDK)과 Go 1.24 이상(게이트웨이 코어)이 필요합니다.
 
 ```bash
 npm ci
-npm run dev:gateway    # 게이트웨이 http://localhost:8280
+npm run dev:gateway    # 게이트웨이(Go) http://localhost:8280
 npm run dev:console    # 콘솔 http://localhost:3200
 npm run dev:sample     # 샘플 http://localhost:8281
 npm run typecheck

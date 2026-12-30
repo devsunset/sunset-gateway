@@ -9,13 +9,14 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "dev:console": "npm run dev -w @sunset/console",
-    "dev:gateway": "npm run dev -w @sunset/gateway",
+    "dev:gateway": "cd apps/gateway && go run .",
     "dev:sample": "npm run dev -w @sunset/sample-service",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "dev:client-test": "npm run dev -w @sunset/client-test",
-    "client-test": "node scripts/client-test.mjs"
+    "client-test": "node scripts/client-test.mjs",
+    "test:gateway": "cd apps/gateway && go test ./..."
   },
   "version": "1.0.0",
   "workspaces": [

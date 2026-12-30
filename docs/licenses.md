@@ -15,7 +15,9 @@ SUNSET GATEWAY 자체는 Apache License 2.0입니다([LICENSE](../LICENSE)).
 | --- | --- | --- |
 | Node.js | 런타임 | MIT |
 | TypeScript | 언어·컴파일러 | Apache-2.0 |
-| Fastify | 게이트웨이 HTTP 프레임워크 | MIT |
+| Go | 게이트웨이 코어 언어·표준 라이브러리 | BSD-3-Clause |
+| pgx | PostgreSQL 드라이버 | MIT |
+| golang.org/x/crypto | bcrypt | BSD-3-Clause |
 | Next.js | 관리 콘솔 프레임워크 | MIT |
 | React | 콘솔 UI | MIT |
 | Chart.js | 모니터링 차트 | MIT |

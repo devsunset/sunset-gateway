@@ -46,6 +46,17 @@ jobs:
       - name: SDK 빌드 (클라이언트 테스트 타입 검사가 dist 타입을 씁니다)
         run: npm run build -w @sunset/gateway-sdk
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/gateway/go.mod
+          cache-dependency-path: apps/gateway/go.sum
+
+      - name: Go 코어 vet·테스트
+        working-directory: apps/gateway
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
       - name: 타입 검사
         run: npm run typecheck
 

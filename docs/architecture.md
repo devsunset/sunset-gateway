@@ -9,7 +9,7 @@
         ▼
 nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
         ▼
-게이트웨이 코어 (Fastify, TypeScript) ── Redis (속도 제한·세션·GET 캐시)
+게이트웨이 코어 (Go, 단일 정적 바이너리) ── Redis (속도 제한·세션·GET 캐시)
         │  라우트 매핑, 인증, 속도 제한, 재시도, 서킷 브레이커, 로그
         │  업스트림 다중 등록·가중 로드밸런싱, 응답 gzip, OTLP 트레이싱
         ▼
@@ -59,8 +59,9 @@ nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
 
 ## 기술 선택
 
-- Node.js 26 LTS 이미지, TypeScript, Fastify 5, Next.js 16, React 19.
-  로컬 개발은 Node 24 이상에서 동작합니다.
+- 게이트웨이 코어는 Go 1.24(표준 라이브러리 중심, goroutine 병렬 처리,
+  단일 정적 바이너리)입니다. 콘솔·샘플·SDK는 Node.js 26 LTS 이미지,
+  TypeScript, Next.js 16, React 19이며 로컬 개발은 Node 24 이상에서 동작합니다.
 - PostgreSQL(JSONB 문서 저장 + 로그 테이블),
   Redis(속도 제한·세션·캐시).
   둘 다 없으면 메모리 폴백으로 로컬 실행과 테스트가 가능합니다.
