@@ -1,0 +1,143 @@
+# SUNSET GATEWAY Helm values
+# 비밀값은 values 파일에 적어 커밋하지 마십시오.
+# 기존 Secret을 쓰려면 secrets.existingSecret에 이름을 지정하고,
+# 새로 만들려면 설치 시 --set으로 주입하십시오(docs/deployment.md 참조).
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+gateway:
+  image:
+    repository: ghcr.io/devsunset/sunset-gateway-gateway
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+console:
+  image:
+    repository: ghcr.io/devsunset/sunset-gateway-console
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 3000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+sample:
+  enabled: true
+  image:
+    repository: ghcr.io/devsunset/sunset-gateway-sample-service
+    tag: latest
+    pullPolicy: IfNotPresent
+  port: 8081
+  persistence:
+    size: 1Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+nginx:
+  enabled: true
+  image:
+    repository: docker.io/library/nginx
+    tag: 1.27-alpine
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+postgres:
+  enabled: true
+  image:
+    repository: docker.io/library/postgres
+    tag: 17-alpine
+    pullPolicy: IfNotPresent
+  database: sunset_gateway
+  username: sunset
+  persistence:
+    size: 10Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+redis:
+  enabled: true
+  image:
+    repository: docker.io/library/redis
+    tag: 8-alpine
+    pullPolicy: IfNotPresent
+  persistence:
+    size: 1Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# 외부 PostgreSQL/Redis를 쓸 때는 위 enabled를 끄고 아래 주소를 지정하십시오.
+externalDatabaseUrl: ""
+externalRedisUrl: ""
+
+config:
+  seedDemo: "true"
+  adminUsername: admin
+  aiBaseUrl: ""
+  aiModel: ""
+
+secrets:
+  # 비워 두면 차트가 Secret을 만들며, 아래 값은 설치 시 주입해야 합니다.
+  existingSecret: ""
+  jwtSecret: ""
+  adminPassword: ""
+  postgresPassword: ""
+  aiApiKey: ""
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+  host: gateway.example.com
+  tls:
+    enabled: true
+    secretName: sunset-gateway-tls

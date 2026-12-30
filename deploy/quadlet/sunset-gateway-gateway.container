@@ -1,0 +1,23 @@
+[Unit]
+Description=SUNSET GATEWAY 게이트웨이 코어
+After=sunset-gateway-network.service sunset-gateway-postgres.service sunset-gateway-redis.service sunset-gateway-sample.service
+Wants=sunset-gateway-postgres.service sunset-gateway-redis.service sunset-gateway-sample.service
+
+[Container]
+ContainerName=sunset-gateway-gateway
+Image=localhost/sunset-gateway/gateway:latest
+Network=sunset-gateway.network
+EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
+Environment=GATEWAY_PORT=8080
+Environment=SAMPLE_SERVICE_URL=http://sunset-gateway-sample:8081
+PublishPort=8280:8080
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/health
+HealthInterval=15s
+HealthRetries=5
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

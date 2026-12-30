@@ -1,0 +1,22 @@
+[Unit]
+Description=SUNSET GATEWAY Redis
+After=sunset-gateway-network.service
+Wants=sunset-gateway-network.service
+
+[Container]
+ContainerName=sunset-gateway-redis
+Image=docker.io/library/redis:8-alpine
+Network=sunset-gateway.network
+Exec=redis-server --appendonly yes
+PublishPort=56379:6379
+Volume=sunset-gateway-redis-data.volume:/data
+HealthCmd=redis-cli ping
+HealthInterval=10s
+HealthRetries=10
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

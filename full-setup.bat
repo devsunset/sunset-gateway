@@ -1,0 +1,314 @@
+@echo off
+chcp 65001 >nul
+setlocal EnableDelayedExpansion
+rem SUNSET GATEWAY 원클릭 셋업 (Windows)
+rem
+rem 클론 후 이 파일 하나로:
+rem   Podman 확인·설치 시도(winget) -> Podman 머신 시작 -> compose 제공자 탐색
+rem   -> 비밀값 생성(.env, 추적 파일은 수정하지 않음) -> 이미지 빌드 -> 기동
+rem   -> 헬스 체크 대기 -> 접속 URL과 관리자 계정 안내
+rem 실패하면 기존 sunset-gateway 서비스 종료, 머신 재시작, 제공자 재탐색 후
+rem 자동으로 다시 시도합니다. 여러 번 실행해도 안전합니다(멱등).
+rem
+rem 사용법:
+rem   full-setup.bat            설치 또는 재기동
+rem   full-setup.bat --reset    기존 데이터(볼륨)와 .env를 지우고 새로 설치
+rem                             (확인 프롬프트에서 기본값은 취소입니다)
+rem   full-setup.bat --yes      확인 프롬프트 없이 진행(--reset과 함께 사용)
+
+cd /d "%~dp0"
+set "COMPOSE_FILE=deploy/podman/compose.yaml"
+set "ENV_FILE=.env"
+set "ASSUME_YES=0"
+set "RESET=0"
+set "COMPOSE="
+
+:parse_args
+if "%~1"=="" goto args_done
+if /i "%~1"=="--yes" set "ASSUME_YES=1"
+if /i "%~1"=="-y" set "ASSUME_YES=1"
+if /i "%~1"=="--reset" set "RESET=1"
+if /i "%~1"=="--help" goto show_help
+if /i "%~1"=="-h" goto show_help
+shift
+goto parse_args
+:args_done
+
+call :ensure_podman
+if errorlevel 1 goto fail_exit
+call :ensure_compose
+if errorlevel 1 goto fail_exit
+call :maybe_reset
+if errorlevel 1 goto fail_exit
+call :ensure_env
+if errorlevel 1 goto fail_exit
+call :start_stack
+if errorlevel 1 goto stack_failed
+call :print_result
+exit /b 0
+
+:show_help
+echo 사용법: full-setup.bat [--reset] [--yes]
+echo   --reset  기존 데이터와 .env를 삭제하고 새로 설치합니다(기본 취소 프롬프트).
+echo   --yes    확인 프롬프트 없이 진행합니다.
+exit /b 0
+
+:stack_failed
+call :show_diagnostics
+echo [full-setup] 실패: 자동 복구 후에도 기동하지 못했습니다. 위 로그를 확인하십시오.
+echo [full-setup] 데이터가 꼬인 경우 full-setup.bat --reset 으로 새로 시작할 수 있습니다(기존 데이터 삭제).
+exit /b 1
+
+:fail_exit
+exit /b 1
+
+rem ------------------------------------------------------------------ Podman
+:ensure_podman
+where podman >nul 2>&1
+if not errorlevel 1 goto podman_found
+echo [full-setup] Podman이 없어 winget으로 자동 설치를 시도합니다.
+where winget >nul 2>&1
+if errorlevel 1 goto podman_missing
+winget install --id RedHat.Podman --exact --accept-source-agreements --accept-package-agreements
+where podman >nul 2>&1
+if errorlevel 1 goto podman_missing
+:podman_found
+for /f "delims=" %%V in ('podman --version 2^>nul') do echo [full-setup] Podman 확인: %%V
+podman info >nul 2>&1
+if not errorlevel 1 exit /b 0
+echo [full-setup] Podman 머신을 시작합니다(처음이면 초기화에 몇 분 걸릴 수 있습니다).
+podman machine init >nul 2>&1
+podman machine start
+if errorlevel 1 (
+  echo [full-setup] 실패: Podman 머신을 시작하지 못했습니다. podman machine start 를 직접 실행해 오류를 확인하십시오.
+  exit /b 1
+)
+podman info >nul 2>&1
+if errorlevel 1 (
+  echo [full-setup] 실패: Podman에 연결할 수 없습니다. podman info 출력을 확인하십시오.
+  exit /b 1
+)
+exit /b 0
+:podman_missing
+echo [full-setup] 실패: Podman을 자동 설치하지 못했습니다.
+echo [full-setup] https://podman.io/docs/installation 에서 설치한 뒤 새 터미널에서 다시 실행하십시오.
+exit /b 1
+
+:restart_machine
+echo [full-setup] 자동 복구: Podman 머신을 재시작합니다.
+podman machine stop >nul 2>&1
+podman machine start >nul 2>&1
+exit /b 0
+
+rem ---------------------------------------------------------- compose 제공자
+:detect_compose
+set "COMPOSE="
+podman compose version >nul 2>&1
+if not errorlevel 1 (
+  set "COMPOSE=podman compose"
+  exit /b 0
+)
+where podman-compose >nul 2>&1
+if not errorlevel 1 (
+  set "COMPOSE=podman-compose"
+  exit /b 0
+)
+exit /b 1
+
+:ensure_compose
+call :detect_compose
+if not errorlevel 1 (
+  echo [full-setup] compose 제공자: !COMPOSE!
+  exit /b 0
+)
+echo [full-setup] compose 제공자가 없어 podman-compose 자동 설치를 시도합니다.
+where pip >nul 2>&1
+if not errorlevel 1 pip install --user podman-compose
+call :detect_compose
+if not errorlevel 1 (
+  echo [full-setup] compose 제공자: !COMPOSE!
+  exit /b 0
+)
+where py >nul 2>&1
+if not errorlevel 1 py -m pip install --user podman-compose
+call :detect_compose
+if not errorlevel 1 (
+  echo [full-setup] compose 제공자: !COMPOSE!
+  exit /b 0
+)
+echo [full-setup] 실패: compose 제공자를 찾지 못했습니다.
+echo [full-setup] pip install podman-compose 를 실행하거나 Podman을 최신으로 올린 뒤 다시 실행하십시오.
+exit /b 1
+
+rem -------------------------------------------------------------------- .env
+:random_secret
+rem %1 = 바이트 수, 결과는 RANDOM_SECRET 변수에 담깁니다.
+set "RANDOM_SECRET="
+for /f "delims=" %%S in ('powershell -NoProfile -Command "$b=New-Object byte[] %1; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b ^| ForEach-Object { $_.ToString('x2') })"') do set "RANDOM_SECRET=%%S"
+exit /b 0
+
+:read_env
+rem %1 = 키, 결과는 READ_ENV_VALUE 변수에 담깁니다.
+set "READ_ENV_VALUE="
+if not exist "%ENV_FILE%" exit /b 0
+for /f "usebackq tokens=1,* delims==" %%A in ("%ENV_FILE%") do (
+  if "%%A"=="%~1" set "READ_ENV_VALUE=%%B"
+)
+exit /b 0
+
+:ensure_env
+if exist "%ENV_FILE%" goto env_exists
+echo [full-setup] 비밀값을 생성해 .env를 만듭니다(이 파일은 git에 올라가지 않습니다).
+call :random_secret 18
+set "PG_PASSWORD=!RANDOM_SECRET!"
+call :random_secret 32
+set "JWT_VALUE=!RANDOM_SECRET!"
+call :random_secret 12
+set "ADMIN_VALUE=!RANDOM_SECRET!"
+> "%ENV_FILE%" echo # SUNSET GATEWAY 로컬 설정 - full-setup이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
+>>"%ENV_FILE%" echo POSTGRES_DB=sunset_gateway
+>>"%ENV_FILE%" echo POSTGRES_USER=sunset
+>>"%ENV_FILE%" echo POSTGRES_PASSWORD=!PG_PASSWORD!
+>>"%ENV_FILE%" echo DATABASE_URL=postgresql://sunset:!PG_PASSWORD!@localhost:55432/sunset_gateway
+>>"%ENV_FILE%" echo REDIS_URL=redis://localhost:56379
+>>"%ENV_FILE%" echo JWT_SECRET=!JWT_VALUE!
+>>"%ENV_FILE%" echo ADMIN_USERNAME=admin
+>>"%ENV_FILE%" echo ADMIN_PASSWORD=!ADMIN_VALUE!
+>>"%ENV_FILE%" echo SEED_DEMO=true
+>>"%ENV_FILE%" echo SAMPLE_SERVICE_URL=http://localhost:8281
+>>"%ENV_FILE%" echo CONSOLE_PORT=3200
+>>"%ENV_FILE%" echo GATEWAY_PORT=8280
+>>"%ENV_FILE%" echo SAMPLE_PORT=8281
+>>"%ENV_FILE%" echo NGINX_HOST_PORT=8088
+>>"%ENV_FILE%" echo POSTGRES_HOST_PORT=55432
+>>"%ENV_FILE%" echo REDIS_HOST_PORT=56379
+>>"%ENV_FILE%" echo GATEWAY_INTERNAL_URL=http://localhost:8280
+>>"%ENV_FILE%" echo AI_BASE_URL=
+>>"%ENV_FILE%" echo AI_API_KEY=
+>>"%ENV_FILE%" echo AI_MODEL=
+>>"%ENV_FILE%" echo UPLOAD_DIR=./data/uploads
+exit /b 0
+:env_exists
+echo [full-setup] 기존 .env를 재사용합니다(비밀값과 관리자 계정 유지).
+for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
+  call :read_env %%K
+  if "!READ_ENV_VALUE!"=="" (
+    call :random_secret 24
+    >>"%ENV_FILE%" echo %%K=!RANDOM_SECRET!
+    echo [full-setup] .env에 %%K를 새로 생성했습니다.
+  )
+)
+exit /b 0
+
+rem ------------------------------------------------------------------ 초기화
+:maybe_reset
+if not "%RESET%"=="1" exit /b 0
+if "%ASSUME_YES%"=="1" goto do_reset
+echo 기존 SUNSET GATEWAY 데이터(데이터베이스·Redis·업로드 볼륨)와 .env를 모두 삭제합니다.
+set "ANSWER="
+set /p "ANSWER=계속하시겠습니까? [y/N] "
+if /i "!ANSWER!"=="y" goto do_reset
+if /i "!ANSWER!"=="yes" goto do_reset
+echo [full-setup] 실패: 초기화를 취소했습니다. 데이터는 그대로입니다.
+exit /b 1
+:do_reset
+echo [full-setup] 기존 스택과 볼륨을 삭제합니다.
+if exist "%ENV_FILE%" %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down -v --remove-orphans >nul 2>&1
+if exist "%ENV_FILE%" del /q "%ENV_FILE%"
+exit /b 0
+
+rem ---------------------------------------------------------------- 헬스 체크
+:http_ok
+powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri '%~1'; if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
+exit /b %errorlevel%
+
+:wait_healthy
+call :read_env GATEWAY_PORT
+set "GW_PORT=!READ_ENV_VALUE!"
+if "!GW_PORT!"=="" set "GW_PORT=8280"
+call :read_env CONSOLE_PORT
+set "CS_PORT=!READ_ENV_VALUE!"
+if "!CS_PORT!"=="" set "CS_PORT=3200"
+call :read_env NGINX_HOST_PORT
+set "NX_PORT=!READ_ENV_VALUE!"
+if "!NX_PORT!"=="" set "NX_PORT=8088"
+echo [full-setup] 서비스가 응답할 때까지 기다립니다(최대 4분).
+set /a WAITED=0
+:wait_loop
+call :http_ok "http://localhost:!GW_PORT!/health"
+if errorlevel 1 goto wait_more
+call :http_ok "http://localhost:!CS_PORT!/login"
+if errorlevel 1 goto wait_more
+call :http_ok "http://localhost:!NX_PORT!/health"
+if errorlevel 1 goto wait_more
+echo [full-setup] 게이트웨이·콘솔·nginx 모두 응답합니다.
+exit /b 0
+:wait_more
+if !WAITED! GEQ 240 exit /b 1
+timeout /t 3 /nobreak >nul
+set /a WAITED+=3
+goto wait_loop
+
+:show_diagnostics
+echo [full-setup] 주의: 현재 스택 상태와 최근 로그입니다.
+%COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" ps
+%COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" logs --tail=80
+exit /b 0
+
+rem ---------------------------------------------------------------- 기동·복구
+:start_stack
+set /a ATTEMPT=1
+:start_loop
+echo [full-setup] 이미지 빌드와 기동을 시도합니다(!ATTEMPT!/3). 처음에는 몇 분 걸릴 수 있습니다.
+%COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" up -d --build
+if errorlevel 1 goto start_failed
+call :wait_healthy
+if not errorlevel 1 exit /b 0
+:start_failed
+echo [full-setup] 주의: 기동 또는 헬스 체크에 실패했습니다. 자동 복구를 진행합니다.
+call :show_diagnostics
+%COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down --remove-orphans >nul 2>&1
+if !ATTEMPT! GEQ 2 call :restart_machine
+call :ensure_compose
+if errorlevel 1 exit /b 1
+set /a ATTEMPT+=1
+if !ATTEMPT! LEQ 3 goto start_loop
+exit /b 1
+
+:print_result
+call :read_env CONSOLE_PORT
+set "CS_PORT=!READ_ENV_VALUE!"
+if "!CS_PORT!"=="" set "CS_PORT=3200"
+call :read_env GATEWAY_PORT
+set "GW_PORT=!READ_ENV_VALUE!"
+if "!GW_PORT!"=="" set "GW_PORT=8280"
+call :read_env SAMPLE_PORT
+set "SM_PORT=!READ_ENV_VALUE!"
+if "!SM_PORT!"=="" set "SM_PORT=8281"
+call :read_env NGINX_HOST_PORT
+set "NX_PORT=!READ_ENV_VALUE!"
+if "!NX_PORT!"=="" set "NX_PORT=8088"
+call :read_env ADMIN_USERNAME
+set "ADMIN_USER=!READ_ENV_VALUE!"
+if "!ADMIN_USER!"=="" set "ADMIN_USER=admin"
+call :read_env ADMIN_PASSWORD
+set "ADMIN_PASS=!READ_ENV_VALUE!"
+echo.
+echo ================================================================
+echo SUNSET GATEWAY가 실행 중입니다.
+echo.
+echo   관리 콘솔      http://localhost:!CS_PORT!
+echo   nginx 경유     http://localhost:!NX_PORT!
+echo   게이트웨이     http://localhost:!GW_PORT!/health
+echo   샘플 서비스    http://localhost:!SM_PORT!/health
+echo.
+echo   관리자 아이디  !ADMIN_USER!
+echo   관리자 비밀번호 !ADMIN_PASS!
+echo   (첫 로그인 후 비밀번호 변경이 강제됩니다. 이 값은 .env에도 있습니다.)
+echo.
+echo   데모 흐름: 콘솔 로그인 -^> 플레이그라운드에서 샘플 라우트 호출
+echo              -^> 로그·모니터링에서 호출 기록 확인
+echo   종료:      !COMPOSE! -f %COMPOSE_FILE% down
+echo   데이터까지 삭제: full-setup.bat --reset
+echo ================================================================
+exit /b 0

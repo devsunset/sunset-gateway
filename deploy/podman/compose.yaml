@@ -1,0 +1,171 @@
+# SUNSET GATEWAY - Podman compose 스택
+#
+# 사용법 (저장소 루트에서):
+#   ./full-setup.sh            # 권장: 비밀값 생성부터 기동·헬스 체크까지 자동
+#   podman compose -f deploy/podman/compose.yaml up -d --build
+#
+# 호스트 포트 기본값은 SUNSET CMS(3000/3001)와 겹치지 않습니다.
+#   콘솔 3200 / 게이트웨이 8280 / 샘플 8281 / nginx 8088 / PostgreSQL 55432 / Redis 56379
+# .env의 CONSOLE_PORT, GATEWAY_PORT, SAMPLE_PORT는 "호스트 포트"로 해석됩니다.
+# 컨테이너 내부 포트는 아래 environment에서 고정값으로 덮어씁니다.
+
+name: sunset-gateway
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    container_name: sunset-gateway-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sunset_gateway}
+      POSTGRES_USER: ${POSTGRES_USER:-sunset}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD가 없습니다. full-setup을 실행하거나 .env에 설정하십시오}
+    ports:
+      - "${POSTGRES_HOST_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-sunset} -d $${POSTGRES_DB:-sunset_gateway}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sunset-gateway
+
+  redis:
+    image: docker.io/library/redis:8-alpine
+    container_name: sunset-gateway-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_HOST_PORT:-56379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - sunset-gateway
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Containerfile.gateway
+    image: sunset-gateway/gateway:latest
+    container_name: sunset-gateway-gateway
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      # 컨테이너 내부 주소·포트로 강제합니다(.env의 로컬 개발용 값보다 우선).
+      GATEWAY_PORT: "8080"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sunset}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sunset_gateway}
+      REDIS_URL: redis://redis:6379
+      SAMPLE_SERVICE_URL: http://sample:8081
+    ports:
+      - "${GATEWAY_PORT:-8280}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sample:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - sunset-gateway
+
+  sample:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Containerfile.sample-service
+    image: sunset-gateway/sample-service:latest
+    container_name: sunset-gateway-sample
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      SAMPLE_PORT: "8081"
+      UPLOAD_DIR: /data/uploads
+    ports:
+      - "${SAMPLE_PORT:-8281}:8081"
+    volumes:
+      - sample-uploads:/data/uploads
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - sunset-gateway
+
+  console:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Containerfile.console
+    image: sunset-gateway/console:latest
+    container_name: sunset-gateway-console
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      CONSOLE_PORT: "3000"
+      PORT: "3000"
+      GATEWAY_INTERNAL_URL: http://gateway:8080
+    ports:
+      - "${CONSOLE_PORT:-3200}:3000"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - sunset-gateway
+
+  nginx:
+    image: docker.io/library/nginx:1.27-alpine
+    container_name: sunset-gateway-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_HOST_PORT:-8088}:80"
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      console:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - sunset-gateway
+
+volumes:
+  postgres-data:
+    name: sunset-gateway-postgres-data
+  redis-data:
+    name: sunset-gateway-redis-data
+  sample-uploads:
+    name: sunset-gateway-sample-uploads
+
+networks:
+  sunset-gateway:
+    name: sunset-gateway-net

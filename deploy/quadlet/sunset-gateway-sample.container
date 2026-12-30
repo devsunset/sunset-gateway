@@ -1,0 +1,24 @@
+[Unit]
+Description=SUNSET GATEWAY 샘플 서비스
+After=sunset-gateway-network.service
+Wants=sunset-gateway-network.service
+
+[Container]
+ContainerName=sunset-gateway-sample
+Image=localhost/sunset-gateway/sample-service:latest
+Network=sunset-gateway.network
+EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
+Environment=SAMPLE_PORT=8081
+Environment=UPLOAD_DIR=/data/uploads
+PublishPort=8281:8081
+Volume=sunset-gateway-sample-uploads.volume:/data/uploads
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8081/health
+HealthInterval=15s
+HealthRetries=5
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

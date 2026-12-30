@@ -1,0 +1,24 @@
+[Unit]
+Description=SUNSET GATEWAY PostgreSQL
+After=sunset-gateway-network.service
+Wants=sunset-gateway-network.service
+
+[Container]
+ContainerName=sunset-gateway-postgres
+Image=docker.io/library/postgres:17-alpine
+Network=sunset-gateway.network
+EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
+Environment=POSTGRES_DB=sunset_gateway
+Environment=POSTGRES_USER=sunset
+PublishPort=55432:5432
+Volume=sunset-gateway-postgres-data.volume:/var/lib/postgresql/data
+HealthCmd=pg_isready -U sunset -d sunset_gateway
+HealthInterval=10s
+HealthRetries=10
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

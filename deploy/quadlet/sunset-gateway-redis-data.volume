@@ -1,0 +1,6 @@
+[Volume]
+VolumeName=sunset-gateway-redis-data
+Label=app.kubernetes.io/part-of=sunset-gateway
+
+[Install]
+WantedBy=default.target

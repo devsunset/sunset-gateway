@@ -1,0 +1,30 @@
+# 도메인과 TLS 인증서는 운영 환경에 맞게 바꾸십시오.
+# cert-manager를 쓴다면 annotations에 발급자 설정을 추가하십시오.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sunset-gateway
+  namespace: sunset-gateway
+  labels:
+    app.kubernetes.io/part-of: sunset-gateway
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - gateway.example.com
+      secretName: sunset-gateway-tls
+  rules:
+    - host: gateway.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nginx
+                port:
+                  number: 80

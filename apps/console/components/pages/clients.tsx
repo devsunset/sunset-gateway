@@ -1,0 +1,180 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { Check, Copy, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
+import { del, get, post, put, qs } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { fmtDate } from "@/lib/format";
+import { ConfirmModal, EmptyState, ErrorState, LoadingState, Modal, Pagination, SearchInput, Select, Toggle, useDebounced, useToast } from "@/components/ui";
+import type { ClientItem, Page, RouteItem } from "@/lib/types";
+
+interface Form { name: string; appId: string; description: string; enabled: boolean; allowedRouteSlugs: string[]; rateLimitPerMinute: number; }
+const emptyForm = (): Form => ({ name: "", appId: "", description: "", enabled: true, allowedRouteSlugs: [], rateLimitPerMinute: 0 });
+
+export default function ClientsPage() {
+  const { can } = useAuth(); const toast = useToast(); const manage = can("clients:manage");
+  const [items, setItems] = useState<ClientItem[]>([]); const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1); const [q, setQ] = useState(""); const dq = useDebounced(q);
+  const [enabledFilter, setEnabledFilter] = useState("");
+  const [loading, setLoading] = useState(true); const [error, setError] = useState("");
+  const [routes, setRoutes] = useState<RouteItem[]>([]);
+  const [editing, setEditing] = useState<ClientItem | null | undefined>(undefined);
+  const [form, setForm] = useState<Form>(emptyForm()); const [busy, setBusy] = useState(false); const [formError, setFormError] = useState("");
+  const [deleting, setDeleting] = useState<ClientItem | null>(null);
+  const [secret, setSecret] = useState<{ title: string; value: string; note: string } | null>(null);
+  const [detail, setDetail] = useState<ClientItem | null>(null);
+  const [deletingKey, setDeletingKey] = useState<{ client: ClientItem; keyId: string; prefix: string } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const res = await get<Page<ClientItem>>(`/api/clients${qs({ q: dq, page, pageSize: 20, enabled: enabledFilter || undefined })}`);
+      setItems(res.items || []); setTotal(res.total ?? (res.items || []).length);
+    } catch (e) { setError(e instanceof Error ? e.message : "불러오지 못했습니다."); }
+    finally { setLoading(false); }
+  }, [dq, page, enabledFilter]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setPage(1); }, [dq, enabledFilter]);
+  useEffect(() => { get<Page<RouteItem>>("/api/routes?page=1&pageSize=100").then((r) => setRoutes(r.items || [])).catch(() => setRoutes([])); }, []);
+
+  const save = async () => {
+    if (!form.name.trim() || !form.appId.trim()) { setFormError("이름과 앱 ID는 필수입니다."); return; }
+    setBusy(true); setFormError("");
+    try {
+      if (editing) { await put(`/api/clients/${editing.id}`, form); toast("클라이언트를 수정했습니다."); }
+      else { await post("/api/clients", form); toast("클라이언트를 등록했습니다. API 키를 발급해 주세요."); }
+      setEditing(undefined); await load();
+    } catch (e) { setFormError(e instanceof Error ? e.message : "저장에 실패했습니다."); }
+    finally { setBusy(false); }
+  };
+  const issueKey = async (c: ClientItem) => {
+    try {
+      const res = await post<Record<string, unknown>>(`/api/clients/${c.id}/api-keys`, {});
+      const key = String(res.apiKey || res.key || res.plainKey || "");
+      if (!key) { toast("발급 응답에 평문 키가 없습니다. 백엔드 응답을 확인해 주세요.", "error"); return; }
+      setSecret({ title: `API 키 발급 — ${c.name}`, value: key, note: "이 키는 지금 한 번만 표시됩니다. 안전한 곳에 보관해 주세요. 호출 시 x-api-key 헤더에 넣습니다." });
+      await load();
+    } catch (e) { toast(e instanceof Error ? e.message : "발급에 실패했습니다.", "error"); }
+  };
+  const issueEncryption = async (c: ClientItem) => {
+    try {
+      const res = await post<Record<string, unknown>>(`/api/clients/${c.id}/encryption-key`, {});
+      const key = String(res.encryptionKey || res.key || res.apiKey || "");
+      if (key) setSecret({ title: `암호화 키 발급 — ${c.name}`, value: key, note: "본문 암호화(AES-256-GCM)에 쓰는 키입니다. 지금 한 번만 표시됩니다. 재발급하면 기존 키로 암호화한 호출은 실패합니다." });
+      else toast("암호화 키를 발급했습니다.");
+      await load();
+    } catch (e) { toast(e instanceof Error ? e.message : "발급에 실패했습니다.", "error"); }
+  };
+  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast("복사했습니다."); } catch { toast("복사에 실패했습니다. 직접 선택해 복사해 주세요.", "error"); } };
+
+  return (
+    <div>
+      <div className="page-head">
+        <div><h1>클라이언트</h1><div className="desc">게이트웨이를 호출하는 앱과 API 키·암호화 키를 관리합니다.</div></div>
+        <span className="spacer" />
+        <button type="button" className="btn" onClick={load}><RefreshCw size={15} />새로고침</button>
+        {manage && <button type="button" className="btn btn-primary" onClick={() => { setForm(emptyForm()); setFormError(""); setEditing(null); }}><Plus size={15} />클라이언트 등록</button>}
+      </div>
+      <div className="toolbar">
+        <SearchInput value={q} onChange={setQ} placeholder="이름, 앱 ID 검색" />
+        <div style={{ width: 160 }}><Select value={enabledFilter} onChange={setEnabledFilter} ariaLabel="활성 여부" options={[{ value: "", label: "전체 상태" }, { value: "true", label: "활성" }, { value: "false", label: "비활성" }]} /></div>
+      </div>
+      <div className="card">
+        {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={load} /> : items.length === 0 ? <EmptyState message="조건에 맞는 클라이언트가 없습니다." /> : (
+          <>
+            <div className="table-wrap"><table className="tbl">
+              <thead><tr><th>클라이언트</th><th>허용 라우트</th><th>API 키</th><th>암호화 키</th><th>등록일</th><th style={{ textAlign: "right" }}>작업</th></tr></thead>
+              <tbody>{items.map((c) => (
+                <tr key={c.id}>
+                  <td><div style={{ fontWeight: 600 }}>{c.name} <span className={`badge ${c.enabled ? "green" : "red"}`}>{c.enabled ? "활성" : "비활성"}</span></div>
+                    <div className="mono muted">{c.appId}</div>
+                    {c.rateLimitPerMinute > 0 && <div className="small muted">분당 {c.rateLimitPerMinute}회 제한</div>}</td>
+                  <td>{(c.allowedRouteSlugs || []).length === 0 ? <span className="muted small">전체 허용</span> :
+                    <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{c.allowedRouteSlugs.map((s) => <span key={s} className="badge accent mono">{s}</span>)}</div>}</td>
+                  <td><span className="badge blue"><KeyRound size={12} />{(c.apiKeys || []).length}개</span></td>
+                  <td>{c.hasEncryptionKey ? <span className="badge green"><Lock size={12} />발급됨</span> : <span className="badge">없음</span>}</td>
+                  <td className="small muted" style={{ whiteSpace: "nowrap" }}>{fmtDate(c.createdAt)}</td>
+                  <td><div className="row-actions">
+                    <button type="button" className="btn btn-sm" onClick={() => setDetail(c)}><KeyRound size={14} />키 관리</button>
+                    {manage && <>
+                      <button type="button" className="btn btn-sm" onClick={() => issueKey(c)}><Plus size={14} />API 키 발급</button>
+                      <button type="button" className="btn btn-sm" onClick={() => issueEncryption(c)}><ShieldCheck size={14} />암호화 키</button>
+                      <button type="button" className="btn btn-sm" onClick={() => { setForm({ name: c.name, appId: c.appId, description: c.description || "", enabled: c.enabled, allowedRouteSlugs: c.allowedRouteSlugs || [], rateLimitPerMinute: c.rateLimitPerMinute || 0 }); setFormError(""); setEditing(c); }}><Pencil size={14} />수정</button>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => setDeleting(c)}><Trash2 size={14} />삭제</button>
+                    </>}
+                  </div></td>
+                </tr>
+              ))}</tbody></table></div>
+            <Pagination page={page} pageSize={20} total={total} onPage={setPage} />
+          </>
+        )}
+      </div>
+
+      {editing !== undefined && (
+        <Modal title={editing ? `클라이언트 수정 — ${editing.name}` : "클라이언트 등록"} onClose={() => setEditing(undefined)} footer={<>
+          <button type="button" className="btn" onClick={() => setEditing(undefined)} disabled={busy}><X size={15} />취소</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}><Check size={15} />{busy ? "저장 중…" : "저장"}</button>
+        </>}>
+          {formError && <div className="alert error">{formError}</div>}
+          <div className="form-grid">
+            <div className="field"><label>이름</label><input className="input" value={form.name} placeholder="모바일 앱" onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="field"><label>앱 ID</label><input className="input mono" value={form.appId} placeholder="com.example.app" onChange={(e) => setForm({ ...form, appId: e.target.value })} /></div>
+            <div className="field span2"><label>설명</label><input className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+            <div className="field"><label>속도 제한 <span className="hint">분당 횟수, 0=기본값</span></label>
+              <input type="number" className="input" min={0} value={form.rateLimitPerMinute} onChange={(e) => setForm({ ...form, rateLimitPerMinute: Number(e.target.value) })} /></div>
+          </div>
+          <Toggle label="활성" desc="끄면 이 클라이언트의 모든 호출이 거부됩니다" checked={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
+          <div className="field"><label>허용 라우트 <span className="hint">아무것도 고르지 않으면 전체 허용</span></label>
+            {routes.length === 0 ? <div className="muted small">등록된 라우트가 없습니다.</div> : (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {routes.map((r) => {
+                  const on = form.allowedRouteSlugs.includes(r.slug);
+                  return <button key={r.id} type="button" className="badge" style={on ? { borderColor: "var(--accent)", color: "var(--accent)", fontWeight: 700 } : undefined}
+                    onClick={() => setForm({ ...form, allowedRouteSlugs: on ? form.allowedRouteSlugs.filter((s) => s !== r.slug) : [...form.allowedRouteSlugs, r.slug] })}>
+                    {on && <Check size={12} />}{r.name} <span className="mono">({r.slug})</span></button>;
+                })}
+              </div>)}
+          </div>
+        </Modal>
+      )}
+
+      {detail && (
+        <Modal title={`API 키 — ${detail.name}`} onClose={() => setDetail(null)} footer={<>
+          {manage && <button type="button" className="btn btn-primary" onClick={() => issueKey(detail)}><Plus size={15} />새 키 발급</button>}
+          <button type="button" className="btn" onClick={() => setDetail(null)}><X size={15} />닫기</button>
+        </>}>
+          {(detail.apiKeys || []).length === 0 ? <EmptyState message="발급된 API 키가 없습니다." /> : (
+            <div className="table-wrap"><table className="tbl"><thead><tr><th>키 접두사</th><th>발급일</th><th>마지막 사용</th><th style={{ textAlign: "right" }}>작업</th></tr></thead>
+              <tbody>{detail.apiKeys.map((k) => (
+                <tr key={k.id}><td className="mono">{k.prefix}…</td><td className="small">{fmtDate(k.createdAt)}</td>
+                  <td className="small">{k.lastUsedAt ? fmtDate(k.lastUsedAt) : "사용 기록 없음"}</td>
+                  <td><div className="row-actions">{manage && <button type="button" className="btn btn-sm btn-danger" onClick={() => setDeletingKey({ client: detail, keyId: k.id, prefix: k.prefix })}><Trash2 size={14} />폐기</button>}</div></td></tr>
+              ))}</tbody></table></div>
+          )}
+          <p className="muted small">평문 키는 발급 시 한 번만 표시되고 서버에는 해시만 저장됩니다.</p>
+        </Modal>
+      )}
+
+      {secret && (
+        <Modal title={secret.title} onClose={() => setSecret(null)} footer={
+          <button type="button" className="btn btn-primary" onClick={() => setSecret(null)}><Check size={15} />보관했습니다</button>
+        }>
+          <div className="alert warn">{secret.note}</div>
+          <div className="secret-box"><span className="mono">{secret.value}</span>
+            <button type="button" className="btn btn-sm" onClick={() => copy(secret.value)}><Copy size={14} />복사</button></div>
+        </Modal>
+      )}
+      {deleting && (
+        <ConfirmModal title="클라이언트 삭제" danger busy={busy}
+          message={`'${deleting.name}' 클라이언트와 발급된 모든 키를 삭제하시겠습니까? 이 앱의 호출은 즉시 거부됩니다.`}
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => { setBusy(true); try { await del(`/api/clients/${deleting.id}`); toast("클라이언트를 삭제했습니다."); setDeleting(null); await load(); } catch (e) { toast(e instanceof Error ? e.message : "삭제에 실패했습니다.", "error"); } finally { setBusy(false); } }} />
+      )}
+      {deletingKey && (
+        <ConfirmModal title="API 키 폐기" danger busy={busy}
+          message={`접두사 ${deletingKey.prefix}… 키를 폐기하시겠습니까? 이 키를 쓰는 호출은 즉시 거부됩니다.`}
+          onClose={() => setDeletingKey(null)}
+          onConfirm={async () => { setBusy(true); try { await del(`/api/clients/${deletingKey.client.id}/api-keys/${deletingKey.keyId}`); toast("키를 폐기했습니다."); setDeletingKey(null); setDetail(null); await load(); } catch (e) { toast(e instanceof Error ? e.message : "폐기에 실패했습니다.", "error"); } finally { setBusy(false); } }} />
+      )}
+    </div>
+  );
+}

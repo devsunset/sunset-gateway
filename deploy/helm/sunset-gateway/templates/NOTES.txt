@@ -1,0 +1,15 @@
+SUNSET GATEWAY가 설치됐습니다.
+
+1. Pod 상태 확인:
+     kubectl get pods -n {{ .Release.Namespace }}
+
+2. Ingress 도메인으로 접속하거나, 포트 포워딩으로 확인하십시오.
+     kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "sunset-gateway.fullname" . }}-console 3200:{{ .Values.console.port }}
+     브라우저에서 http://localhost:3200 접속
+
+3. 관리자 계정은 values의 config.adminUsername과 설치 시 주입한
+   secrets.adminPassword입니다. 첫 로그인 후 비밀번호를 변경하십시오.
+
+4. 게이트웨이 헬스 체크:
+     kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "sunset-gateway.fullname" . }}-gateway 8280:{{ .Values.gateway.port }}
+     curl http://localhost:8280/health

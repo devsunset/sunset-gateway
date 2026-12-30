@@ -1,0 +1,24 @@
+[Unit]
+Description=SUNSET GATEWAY nginx 리버스 프록시
+After=sunset-gateway-network.service sunset-gateway-console.service sunset-gateway-gateway.service
+Wants=sunset-gateway-console.service sunset-gateway-gateway.service
+
+[Container]
+ContainerName=sunset-gateway-nginx
+Image=docker.io/library/nginx:1.27-alpine
+Network=sunset-gateway.network
+# nginx.conf 경로는 설치 위치에 맞게 바꾸십시오. 저장소를 ~/sunset-gateway에 둔 기준입니다.
+# Quadlet 네트워크에서는 컨테이너 이름이 sunset-gateway-console / sunset-gateway-gateway이므로
+# deploy/nginx/nginx.conf의 upstream 호스트명을 그 이름으로 바꾼 사본을 쓰십시오(docs/deployment.md).
+PublishPort=8088:80
+Volume=%h/sunset-gateway/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+HealthCmd=wget -q -O /dev/null http://127.0.0.1/health
+HealthInterval=15s
+HealthRetries=5
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

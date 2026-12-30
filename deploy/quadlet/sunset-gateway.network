@@ -1,0 +1,7 @@
+# SUNSET GATEWAY 전용 네트워크
+[Network]
+NetworkName=sunset-gateway-net
+Label=app.kubernetes.io/part-of=sunset-gateway
+
+[Install]
+WantedBy=default.target

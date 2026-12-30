@@ -1,0 +1,185 @@
+# SUNSET GATEWAY
+
+모바일·웹 클라이언트와 백엔드 서비스 사이를 잇는 API 게이트웨이입니다.
+클라이언트는 게이트웨이 하나만 바라보고, 실제 서비스 주소·인증·속도 제한·로그는
+게이트웨이가 관리합니다. 관리 콘솔에서 라우트와 클라이언트를 등록하면
+재배포 없이 바로 호출이 중계됩니다.
+
+2016년에 시작된 기존 미들웨어 프로젝트의 구조(클라이언트 ↔ 게이트웨이 ↔ 서비스,
+서비스 매핑, 호출 로그·모니터링, 세션 검사, 파일 중계)를 살려,
+현대적인 기술 스택으로 전면 새로 만들었습니다. 감사 결과는
+[docs/audit.md](docs/audit.md)에 있습니다.
+
+![SUNSET GATEWAY 관리 콘솔 대시보드](docs/assets/dashboard.png)
+
+## 아키텍처
+
+```text
+클라이언트 (웹·모바일·SDK)
+        │  HTTPS, API 키, 선택적 세션 토큰·본문 암호화(AES-256-GCM)
+        ▼
+nginx (선택, TLS·리버스 프록시)
+        ▼
+게이트웨이 코어 (Fastify, TypeScript) ── Redis (속도 제한·세션·캐시)
+        │  라우트 매핑, 인증, 속도 제한, 재시도, 서킷 브레이커, 로그
+        ▼
+업스트림 서비스들 (샘플 서비스 포함)
+
+관리 콘솔 (Next.js) ── 관리자 API (게이트웨이 코어의 /api) ── PostgreSQL
+```
+
+| 구성 | 역할 |
+| --- | --- |
+| `apps/gateway` | 게이트웨이 코어와 관리자 API. `/gw/:slug/*` 호출 중계, 라우트·클라이언트·사용자·권한·로그·설정·AI 인사이트 관리 |
+| `apps/console` | 관리 콘솔. 대시보드, 라우트, 클라이언트, 로그, 모니터링, 사용자·역할·권한, 설정, AI 인사이트, 플레이그라운드 |
+| `apps/sample-service` | 샘플 업스트림. 로그인, CRUD, 파일 업로드/다운로드, 에코로 설치 직후 한 바퀴 흐름 증명 |
+| `sdk/typescript`, `sdk/kotlin` | 클라이언트 SDK. API 키, 세션, 본문 암호화 지원 |
+| `deploy/` | Podman compose, Kubernetes, Helm, Quadlet, nginx 배포 정의 |
+
+## 빠른 시작
+
+Podman만 있으면 됩니다. 클론 후 셋업 스크립트 하나를 실행하십시오.
+비밀값 생성, 이미지 빌드, 기동, 헬스 체크, 접속 안내까지 자동으로 수행하고,
+실패하면 기존 서비스 종료·머신 재시작·제공자 재탐색으로 자동 복구합니다.
+
+```bash
+git clone https://github.com/devsunset/sunset-gateway.git
+cd sunset-gateway
+./full-setup.sh        # Windows: full-setup.bat
+```
+
+실행이 끝나면 접속 주소와 관리자 계정이 출력됩니다.
+
+| 구성 | 주소 |
+| --- | --- |
+| 관리 콘솔 | http://localhost:3200 |
+| nginx 경유 | http://localhost:8088 |
+| 게이트웨이 헬스 | http://localhost:8280/health |
+| 샘플 서비스 | http://localhost:8281/health |
+| PostgreSQL | localhost:55432 |
+| Redis | localhost:56379 |
+
+포트는 SUNSET CMS(3000/3001)와 겹치지 않게 잡았고 `.env`에서 바꿀 수 있습니다.
+관리자 비밀번호는 셋업 스크립트가 무작위로 생성해 `.env`에 저장하며,
+첫 로그인 후 변경이 강제됩니다. 기본 비밀번호는 소스에 없습니다.
+
+데이터까지 지우고 새로 시작하려면 `./full-setup.sh --reset`을 실행하십시오.
+확인 프롬프트의 기본값은 취소이고, 비대화형 환경에서는 `--yes`를 붙입니다.
+
+## 데모 흐름
+
+1. 콘솔(http://localhost:3200)에 관리자 계정으로 로그인합니다.
+2. **플레이그라운드**에서 시드된 샘플 라우트를 골라 호출해 봅니다.
+   데모 클라이언트 키 `sg_demo_local_only_change_me`는 로컬 데모 전용이며, 운영에서는 데모 클라이언트를 삭제하고 새 클라이언트를 만들어
+   키를 발급해 쓰십시오.
+3. **로그**에서 방금 호출의 상태·소요 시간·클라이언트 메타를 확인합니다.
+4. **모니터링**에서 시간대별 호출량과 OS·전송 방식·암호화 여부 집계를 봅니다.
+5. **라우트**에서 내 서비스 주소를 등록하고, **클라이언트**에서 API 키를 발급하면
+   바로 `GET /gw/<슬러그>/...` 형태로 호출할 수 있습니다.
+
+샘플 서비스의 데이터는 메모리와 업로드 디렉터리에만 있어 재시작하면 초기화됩니다.
+데모 전용이니 실제 데이터를 넣지 마십시오.
+
+## 주요 기능
+
+- **라우트 관리**: 슬러그 기반 매핑, 메서드 제한, 인증·세션·암호화 요구,
+  속도 제한, 타임아웃, 재시도, 서킷 브레이커, 헬스 체크, 켜기/끄기
+- **클라이언트 관리**: 앱별 API 키 발급·폐기(해시 저장, 발급 시 한 번만 표시),
+  허용 라우트 제한, 클라이언트별 속도 제한, 본문 암호화 키
+- **게이트웨이 호출**: 일반·멀티파트 업로드·다운로드 중계, 쿼리·헤더·본문 전달,
+  세션 토큰 발급과 만료 연장, AES-256-GCM 본문 암호화, 429와 `retry-after`
+- **로그·모니터링**: 모든 호출 기록(라우트, 클라이언트, 상태, 소요 시간,
+  전송 방식, 암호화 여부, 클라이언트 메타), 시간대별 추이와 breakdown 집계
+- **사용자·권한**: 역할 기반 권한(RBAC). 메뉴·화면·API가 같은 권한 코드를 쓰고,
+  권한 없는 메뉴는 숨기며 직접 URL 접근도 거부합니다
+- **설정**: 기본 속도 제한, 서킷 브레이커, 로그 보존, 업로드 제한, 세션 TTL 등.
+  변경은 즉시 게이트웨이 동작에 반영됩니다
+- **AI 인사이트**: 로그 분석과 정책 제안. 외부 AI(OpenAI 호환) 키가 있으면 쓰고,
+  없으면 규칙 기반 분석만 동작하며 그 상태가 화면에 표시됩니다.
+  제안은 관리자가 승인하기 전에는 자동 반영되지 않습니다
+- **콘솔**: 다크/라이트/선셋 스킨, 한국어·영어 전환, 검색·필터·정렬·페이징,
+  확인 모달과 토스트, 플레이그라운드에서 실제 호출 테스트
+
+## 클라이언트 호출 예제
+
+```bash
+# 세션 발급 (세션이 필요한 라우트용)
+curl -X POST http://localhost:8280/gw/_session \
+  -H "x-api-key: <발급받은 API 키>"
+
+# 게이트웨이 호출
+curl http://localhost:8280/gw/sample/echo \
+  -H "x-api-key: <발급받은 API 키>" \
+  -H "x-client-app: my-app" \
+  -H "x-client-os: android"
+```
+
+TypeScript SDK(`sdk/typescript`)와 Kotlin SDK(`sdk/kotlin`)가 API 키 헤더,
+세션 토큰 관리, 본문 암호화를 대신 처리합니다.
+
+```ts
+import { SunsetGatewayClient } from "@sunset/gateway-sdk";
+
+const client = new SunsetGatewayClient({
+  baseUrl: "http://localhost:8280",
+  apiKey: "<발급받은 API 키>",
+  app: "my-app",
+  os: "Web",
+});
+
+await client.createSession(); // 세션이 필요한 라우트용, 이후 자동 첨부
+const items = await client.get("sample", "/items", { query: { page: 1 } });
+const created = await client.post("sample", "/items", { name: "새 아이템" });
+```
+
+암호화 본문 형식과 전체 API는 [docs/api.md](docs/api.md)를 참고하십시오.
+샘플 서비스 데모 계정은 `demo` / `demo1234`입니다(로컬 데모 전용).
+
+## 배포 방식
+
+| 방식 | 대상 | 문서 |
+| --- | --- | --- |
+| Podman compose | 로컬·단일 서버 | `deploy/podman/compose.yaml`, [docs/deployment.md](docs/deployment.md) |
+| Quadlet | systemd 단일 서버 | `deploy/quadlet/` |
+| Kubernetes | 운영 클러스터 | `deploy/kubernetes/` (kustomize) |
+| Helm | 운영 클러스터 | `deploy/helm/sunset-gateway/` |
+
+모든 이미지는 OCI Containerfile(`deploy/container/`)로 빌드하고,
+프로세스 1개 = 컨테이너 1개 원칙을 지킵니다. PostgreSQL과 Redis가 없어도
+메모리 폴백으로 로컬 실행과 테스트가 되지만, 운영 배포에서는 함께 띄웁니다.
+
+## 로컬 개발
+
+Node.js 24 이상이 필요합니다(컨테이너 이미지는 Node 26).
+
+```bash
+npm ci
+npm run dev:gateway    # 게이트웨이 http://localhost:8280
+npm run dev:console    # 콘솔 http://localhost:3200
+npm run dev:sample     # 샘플 http://localhost:8281
+npm run typecheck
+npm test
+npm run build
+```
+
+환경 변수는 [.env.example](.env.example)을 참고하십시오.
+관리자 계정을 만들려면 `ADMIN_USERNAME`과 `ADMIN_PASSWORD`를 지정해
+게이트웨이를 처음 실행하면 됩니다.
+
+## 문서
+
+- [docs/guide.md](docs/guide.md) — 콘솔 사용설명서(메뉴별 사용법)
+- [docs/api.md](docs/api.md) — 관리자 API, 게이트웨이 호출, 암호화, 세션
+- [docs/deployment.md](docs/deployment.md) — Podman/Kubernetes/Quadlet 배포와 운영
+- [docs/architecture.md](docs/architecture.md) — 아키텍처와 기술 선택
+- [docs/contracts.md](docs/contracts.md) — 모듈 간 계약(개발 기준)
+- [docs/security.md](docs/security.md) — 보안 정책과 운영 수칙
+- [docs/licenses.md](docs/licenses.md) — 사용 오픈소스와 라이선스
+- [docs/code-guide.md](docs/code-guide.md) — 코드 패턴 통일 규칙
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 기여 방법
+
+## 라이선스
+
+Apache License 2.0입니다. [LICENSE](LICENSE)를 참고하십시오.
+사용한 오픈소스의 라이선스는 [docs/licenses.md](docs/licenses.md)에 정리했고,
+CI가 의존성 라이선스를 검사합니다(`scripts/check-licenses.mjs`).

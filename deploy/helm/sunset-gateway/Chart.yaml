@@ -1,0 +1,15 @@
+apiVersion: v2
+name: sunset-gateway
+description: SUNSET GATEWAY - AI-ready API gateway with admin console and sample service
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+home: https://github.com/devsunset/sunset-gateway
+sources:
+  - https://github.com/devsunset/sunset-gateway
+maintainers:
+  - name: sunset
+keywords:
+  - api-gateway
+  - middleware
+  - mobile

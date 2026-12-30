@@ -42,9 +42,10 @@ SUNSET CMS(3000/3001)와 충돌하지 않는 포트 체계를 씁니다. 환경 
 
 ## 배포
 
-- 로컬·단일 서버: Podman + compose, 또는 Quadlet(systemd) 단위 파일.
-- 운영: Kubernetes 매니페스트와 Helm 차트. 프로세스 1개 = 컨테이너 1개, OCI Containerfile만 사용합니다.
+- 로컬·단일 서버: Podman + compose(`deploy/podman/compose.yaml`), 또는 Quadlet(systemd) 단위 파일(`deploy/quadlet/`).
+- 운영: Kubernetes 매니페스트(`deploy/kubernetes/`, kustomize)와 Helm 차트(`deploy/helm/sunset-gateway/`). 프로세스 1개 = 컨테이너 1개, OCI Containerfile(`deploy/container/`)만 사용합니다.
 - `full-setup.bat` / `full-setup.sh` 하나로 Podman 확인부터 이미지 빌드, 기동, 헬스 체크, 접속 안내까지 수행합니다. 실패 시 기존 서비스 종료·재시작·제공자 재탐색으로 자동 복구하고, 추적 파일을 수정하지 않습니다.
+- CI(`.github/workflows/ci.yml`)가 타입 검사·테스트·빌드·비밀 스캔·라이선스 검사·이미지 빌드·compose 실스택 스모크 테스트를 수행합니다. 자세한 배포·운영 방법은 `docs/deployment.md`를 참고합니다.
 
 ## 보안
 

@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sunset-gateway.fullname" . }}-config
+  labels:
+    {{- include "sunset-gateway.labels" . | nindent 4 }}
+data:
+  NODE_ENV: production
+  SEED_DEMO: {{ .Values.config.seedDemo | quote }}
+  ADMIN_USERNAME: {{ .Values.config.adminUsername | quote }}
+  GATEWAY_PORT: {{ .Values.gateway.port | quote }}
+  CONSOLE_PORT: {{ .Values.console.port | quote }}
+  SAMPLE_PORT: {{ .Values.sample.port | quote }}
+  SAMPLE_SERVICE_URL: http://{{ include "sunset-gateway.fullname" . }}-sample:{{ .Values.sample.port }}
+  GATEWAY_INTERNAL_URL: http://{{ include "sunset-gateway.fullname" . }}-gateway:{{ .Values.gateway.port }}
+  REDIS_URL: {{ .Values.externalRedisUrl | default (printf "redis://%s-redis:6379" (include "sunset-gateway.fullname" .)) | quote }}
+  UPLOAD_DIR: /data/uploads
+  AI_BASE_URL: {{ .Values.config.aiBaseUrl | quote }}
+  AI_MODEL: {{ .Values.config.aiModel | quote }}
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /tmp/nginx.pid;
+    events { worker_connections 1024; }
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        access_log /var/log/nginx/access.log;
+        sendfile on;
+        keepalive_timeout 65;
+        server_tokens off;
+        client_max_body_size 100m;
+        client_body_temp_path /tmp/client_temp;
+        proxy_temp_path /tmp/proxy_temp;
+        fastcgi_temp_path /tmp/fastcgi_temp;
+        uwsgi_temp_path /tmp/uwsgi_temp;
+        scgi_temp_path /tmp/scgi_temp;
+        upstream sunset_console { server {{ include "sunset-gateway.fullname" . }}-console:{{ .Values.console.port }}; keepalive 32; }
+        upstream sunset_gateway { server {{ include "sunset-gateway.fullname" . }}-gateway:{{ .Values.gateway.port }}; keepalive 32; }
+        server {
+            listen 8080;
+            server_name _;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            location /health {
+                proxy_pass http://sunset_gateway/health;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                access_log off;
+            }
+            location /api/ {
+                proxy_pass http://sunset_gateway;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_connect_timeout 5s;
+                proxy_read_timeout 60s;
+            }
+            location /gw/ {
+                proxy_pass http://sunset_gateway;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_request_buffering off;
+                proxy_buffering off;
+                proxy_connect_timeout 5s;
+                proxy_read_timeout 300s;
+            }
+            location / {
+                proxy_pass http://sunset_console;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_connect_timeout 5s;
+                proxy_read_timeout 60s;
+            }
+        }
+    }

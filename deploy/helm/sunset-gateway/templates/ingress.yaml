@@ -1,0 +1,33 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sunset-gateway.fullname" . }}
+  labels:
+    {{- include "sunset-gateway.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ if .Values.nginx.enabled }}{{ include "sunset-gateway.fullname" . }}-nginx{{ else }}{{ include "sunset-gateway.fullname" . }}-console{{ end }}
+                port:
+                  number: {{ if .Values.nginx.enabled }}80{{ else }}{{ .Values.console.port }}{{ end }}
+{{- end }}
