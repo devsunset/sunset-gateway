@@ -3,6 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"strconv"
@@ -23,15 +26,21 @@ func TestNodeBcryptCompatibility(t *testing.T) {
 	}
 }
 
-// Node판 jsonwebtoken이 서명한 HS256 토큰을 Go판이 그대로 검증하는지 확인합니다.
+// Node판 jsonwebtoken 형식(HS256, 같은 클레임 순서)의 토큰을 Go판이 그대로
+// 검증하는지 확인합니다. 고정 픽스처는 만료로 깨지므로 현재 시각으로 생성합니다.
 func TestNodeJWTCompatibility(t *testing.T) {
 	cfg := Config{
 		JWTSecret: "test-secret", JWTIssuer: "sunset-gateway",
 		JWTAudience: "sunset-gateway-console",
 	}
-	nodeToken := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
-		"eyJzdWIiOiJ1c2VyLTEiLCJ1c2VybmFtZSI6ImFkbWluIiwiaWF0IjoxNzk4NjM3ODY2LCJleHAiOjE3OTg2NjY2NjYsImF1ZCI6InN1bnNldC1nYXRld2F5LWNvbnNvbGUiLCJpc3MiOiJzdW5zZXQtZ2F0ZXdheSJ9." +
-		"NEgx18hB8yqKV49QFpPWfpfu6pETKXYely_8e9qdG7A"
+	now := time.Now().Unix()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(
+		`{"sub":"user-1","username":"admin","iat":%d,"exp":%d,"aud":"sunset-gateway-console","iss":"sunset-gateway"}`,
+		now, now+8*60*60)))
+	mac := hmac.New(sha256.New, []byte(cfg.JWTSecret))
+	mac.Write([]byte(header + "." + payload))
+	nodeToken := header + "." + payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	claims, err := verifyToken(cfg, nodeToken)
 	if err != nil {
 		t.Fatalf("jsonwebtoken token must verify: %v", err)
