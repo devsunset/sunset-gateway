@@ -11,6 +11,7 @@ resources:
   - sample.yaml
   - gateway.yaml
   - console.yaml
+  - client-test.yaml
   - nginx.yaml
   - ingress.yaml
   - hpa.yaml

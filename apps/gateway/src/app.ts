@@ -144,6 +144,8 @@ export async function buildApp(overrides: Partial<GatewayConfig> = {}): Promise<
   await app.register(cors, {
     origin: config.corsOrigins.length > 0 ? config.corsOrigins : false,
     credentials: config.corsOrigins.length > 0 && !config.corsOrigins.includes('*'),
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    exposedHeaders: ['x-request-id', 'x-sunset-duration-ms', 'x-sunset-encrypted', 'retry-after', 'content-disposition'],
   });
   await app.register(cookie);
   await app.register(multipart, {

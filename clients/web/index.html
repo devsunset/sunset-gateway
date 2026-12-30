@@ -1,0 +1,2042 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>SUNSET GATEWAY · HTML 클라이언트 테스트</title>
+<!--
+  SUNSET GATEWAY HTML 클라이언트 테스트 페이지 (단일 파일, 외부 CDN 없음)
+  원본 웹 클라이언트(서비스 타입 선택 + 필드 입력 + 전송/업로드/다운로드)의
+  사용감을 SUNSET GATEWAY 규격(/gw/:slug/*, x-api-key, 세션, v2 암호화)으로 옮긴 것입니다.
+  기본 API 키·암호화 키·데모 계정은 로컬 데모 전용입니다. 운영에서는 콘솔에서 발급한 키로 교체하십시오.
+-->
+<style>
+:root{
+  --bg:#0d1117; --bg2:#090d13; --surface:#161b22; --surface2:#1c2128; --surface3:#21262d;
+  --border:#30363d; --border-soft:#21262d; --text:#e6edf3; --muted:#8b949e; --faint:#6e7681;
+  --accent:#f59e0b; --accent2:#d97706; --on-accent:#1a1205; --link:#58a6ff;
+  --green:#3fb950; --red:#f85149; --yellow:#d29922; --blue:#58a6ff; --purple:#bc8cff;
+  --input:#0d1117; --shadow:0 18px 50px rgba(0,0,0,.55);
+  --radius:12px; --radius-s:8px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:
+    radial-gradient(900px 420px at 85% -120px, rgba(245,158,11,.14), transparent 60%),
+    radial-gradient(760px 420px at -10% 0, rgba(88,166,255,.10), transparent 55%),
+    linear-gradient(180deg,var(--bg) 0,var(--bg2) 100%);
+  color:var(--text); min-height:100vh;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+  font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+}
+a{color:var(--link);text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+h1,h2,h3{margin:0;font-weight:650}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px;word-break:break-all}
+.muted{color:var(--muted)} .small{font-size:12px} .tiny{font-size:11.5px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--surface3);border-radius:5px;border:2px solid var(--bg)}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 상단 바 ---------- */
+.topbar{
+  position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  min-height:58px;padding:8px 20px;background:rgba(22,27,34,.92);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border);
+}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.brand-mark{
+  width:36px;height:36px;flex:0 0 36px;border-radius:9px;color:var(--on-accent);
+  background:linear-gradient(160deg,#fbbf24,var(--accent) 55%,var(--accent2));
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 10px rgba(0,0,0,.4);
+}
+.brand-name{font-size:15px;font-weight:750;letter-spacing:.4px;line-height:1.2;white-space:nowrap}
+.brand-sub{font-size:10.5px;color:var(--muted);letter-spacing:1.8px;white-space:nowrap}
+.topbar-spacer{flex:1}
+.conn-badge{
+  display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;white-space:nowrap;
+  border:1px solid var(--border);border-radius:999px;background:var(--surface2);font-size:12.5px;font-weight:600;
+}
+.conn-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--faint)}
+.conn-badge.ok .conn-dot{background:var(--green);box-shadow:0 0 0 3px rgba(63,185,80,.22)}
+.conn-badge.bad .conn-dot{background:var(--red);box-shadow:0 0 0 3px rgba(248,81,73,.22)}
+.conn-badge.busy .conn-dot{background:var(--yellow);box-shadow:0 0 0 3px rgba(210,153,34,.22)}
+
+/* ---------- 레이아웃 ---------- */
+.layout{
+  display:grid;grid-template-columns:340px minmax(360px,460px) minmax(340px,1fr);
+  gap:18px;align-items:start;max-width:1560px;margin:0 auto;padding:18px 20px 40px;
+}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.panel{
+  background:linear-gradient(180deg,var(--surface2),var(--surface));
+  border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 24px rgba(0,0,0,.28);
+  padding:16px;
+}
+.panel-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.panel-head .ic{
+  width:28px;height:28px;flex:0 0 28px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+  background:var(--surface3);border:1px solid var(--border);color:var(--accent);
+}
+.panel-head h2{font-size:14.5px}
+.panel-head .sub{font-size:11.5px;color:var(--muted);margin-top:1px}
+.panel-head .spacer{flex:1}
+
+/* ---------- 폼 ---------- */
+.field{margin-bottom:11px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:5px}
+.field label .hint{font-weight:400;color:var(--faint)}
+.input,select.input,textarea.input{
+  width:100%;min-height:38px;padding:8px 11px;border-radius:var(--radius-s);
+  background:var(--input);border:1px solid var(--border);color:var(--text);font-size:13.5px;outline:none;
+  transition:border-color .15s, box-shadow .15s;
+}
+textarea.input{min-height:74px;resize:vertical;line-height:1.45}
+.input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.input::placeholder{color:var(--faint)}
+select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:32px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.grid2 .field,.grid3 .field{margin-bottom:0}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.row>*{min-width:0}
+.grow{flex:1}
+
+/* ---------- 버튼 ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:8px 14px;
+  border-radius:var(--radius-s);border:1px solid var(--border);background:linear-gradient(180deg,var(--surface3),var(--surface2));
+  color:var(--text);font-size:13px;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 2px 6px rgba(0,0,0,.25);
+  transition:transform .06s,border-color .15s,background .15s,opacity .15s;white-space:nowrap;
+}
+.btn:hover:not(:disabled){border-color:#484f58}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn svg{flex:0 0 auto}
+.btn.primary{background:linear-gradient(180deg,#fbbf24,var(--accent) 60%,var(--accent2));border-color:#b45309;color:var(--on-accent)}
+.btn.primary:hover:not(:disabled){border-color:#92400e;filter:brightness(1.04)}
+.btn.danger{color:#ffb4ae;border-color:rgba(248,81,73,.45)}
+.btn.danger:hover:not(:disabled){border-color:var(--red)}
+.btn.ghost{background:transparent;box-shadow:none}
+.btn.sm{min-height:32px;padding:5px 10px;font-size:12.5px}
+.btn.block{width:100%}
+.btn .spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(128,128,128,.35);border-top-color:currentColor;animation:rot .7s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.btn-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.btn-grid .btn{width:100%}
+.seg{display:flex;border:1px solid var(--border);border-radius:var(--radius-s);overflow:hidden;background:var(--input)}
+.seg button{
+  flex:1;min-height:36px;padding:6px 8px;background:transparent;color:var(--muted);border:none;font-size:12.5px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
+}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button.active{background:linear-gradient(180deg,var(--surface3),var(--surface2));color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+
+/* ---------- 안내/배지 ---------- */
+.notice{
+  border:1px solid rgba(210,153,34,.45);background:rgba(210,153,34,.08);border-radius:var(--radius-s);
+  padding:11px 12px;font-size:12.5px;display:flex;gap:9px;align-items:flex-start;
+}
+.notice{word-break:keep-all}
+.notice .mono{white-space:nowrap}
+.notice svg{flex:0 0 auto;margin-top:1px;color:var(--yellow)}
+.notice.info{border-color:rgba(88,166,255,.4);background:rgba(88,166,255,.07)}
+.notice.info svg{color:var(--blue)}
+.notice.bad{border-color:rgba(248,81,73,.5);background:rgba(248,81,73,.08)}
+.notice.bad svg{color:var(--red)}
+.notice.good{border-color:rgba(63,185,80,.45);background:rgba(63,185,80,.07)}
+.notice.good svg{color:var(--green)}
+.codebox{
+  background:var(--bg2);border:1px solid var(--border-soft);border-radius:var(--radius-s);
+  padding:10px 12px;overflow:auto;max-height:340px;
+}
+.codebox pre{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+.badge{
+  display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;
+  border:1px solid var(--border);background:var(--surface3);font-size:11px;font-weight:700;white-space:nowrap;
+}
+.badge.ok{color:#7ee787;border-color:rgba(63,185,80,.5);background:rgba(63,185,80,.1)}
+.badge.err{color:#ffb4ae;border-color:rgba(248,81,73,.5);background:rgba(248,81,73,.1)}
+.badge.warn{color:#f0c674;border-color:rgba(210,153,34,.5);background:rgba(210,153,34,.1)}
+.badge.info{color:#a5d6ff;border-color:rgba(88,166,255,.5);background:rgba(88,166,255,.1)}
+.badge.accent{color:#fcd34d;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.1)}
+.kv{display:grid;grid-template-columns:118px 1fr;gap:5px 12px;font-size:12.5px}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dd{margin:0;min-width:0}
+hr.sep{border:none;border-top:1px solid var(--border-soft);margin:14px 0}
+
+/* ---------- 모바일 단말 프레임 ---------- */
+.phone-wrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+.phone{
+  width:100%;max-width:440px;border-radius:38px;padding:11px;
+  background:linear-gradient(165deg,#2b333f,#141a22 45%,#0b0f16);
+  border:1px solid #3a424d;box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.12);
+}
+.phone-screen{
+  border-radius:29px;overflow:hidden;background:var(--bg);border:1px solid #05070a;
+  display:flex;flex-direction:column;height:min(820px,calc(100vh - 150px));min-height:560px;
+}
+.phone-status{
+  display:flex;align-items:center;justify-content:space-between;padding:9px 18px 5px;
+  font-size:11.5px;color:var(--muted);font-weight:600;position:relative;
+}
+.phone-notch{
+  position:absolute;left:50%;top:6px;transform:translateX(-50%);width:96px;height:20px;border-radius:11px;background:#05070a;
+}
+.phone-status .icons{display:inline-flex;gap:5px;align-items:center;color:var(--muted)}
+.phone-appbar{
+  display:flex;align-items:center;gap:10px;padding:8px 16px 12px;border-bottom:1px solid var(--border-soft);
+  background:linear-gradient(180deg,rgba(245,158,11,.10),transparent);
+}
+.phone-appbar .mark{
+  width:34px;height:34px;flex:0 0 34px;border-radius:9px;color:var(--on-accent);
+  background:linear-gradient(160deg,#fbbf24,var(--accent) 55%,var(--accent2));
+  display:flex;align-items:center;justify-content:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.4);
+}
+.phone-appbar h1{font-size:15.5px;line-height:1.25}
+.phone-appbar .badge{max-width:46%;overflow:hidden;text-overflow:ellipsis}
+.phone-appbar .sub{font-size:11px;color:var(--muted);letter-spacing:1.2px}
+.phone-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px 14px 20px;scrollbar-width:thin}
+.phone-home{width:128px;height:5px;border-radius:3px;background:#3a424d;margin:7px auto 8px;flex:0 0 auto}
+
+/* ---------- 시나리오 카드 ---------- */
+.scenario{
+  background:linear-gradient(180deg,var(--surface2),var(--surface));
+  border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:13px;
+  box-shadow:0 6px 18px rgba(0,0,0,.25);
+}
+.scenario-head{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+.scenario-head .num{
+  width:24px;height:24px;flex:0 0 24px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.5);color:#fcd34d;font-size:12px;font-weight:800;
+}
+.scenario-head h3{font-size:14px}
+.scenario-head .desc{font-size:11.5px;color:var(--muted)}
+.scenario-head .spacer{flex:1}
+.result{margin-top:11px;display:none}
+.result.show{display:block}
+.result .codebox{max-height:230px}
+.stat-row{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px;align-items:center}
+.progress{height:9px;border-radius:5px;background:var(--surface3);border:1px solid var(--border-soft);overflow:hidden;display:none;margin-top:10px}
+.progress.show{display:block}
+.progress>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),#fbbf24);transition:width .15s}
+.list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.list-item{
+  display:flex;align-items:center;gap:10px;padding:10px 11px;border:1px solid var(--border-soft);
+  border-radius:10px;background:var(--input);text-align:left;color:var(--text);width:100%;
+}
+.list-item:hover{border-color:#484f58}
+.list-item.selected{border-color:var(--accent);box-shadow:0 0 0 2px rgba(245,158,11,.18)}
+.list-item .main{flex:1;min-width:0}
+.list-item .title{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-item .meta{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty{border:1px dashed var(--border);border-radius:10px;padding:16px;text-align:center;color:var(--muted);font-size:12.5px;margin-top:10px}
+table.cmp{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px}
+table.cmp th,table.cmp td{border-bottom:1px solid var(--border-soft);padding:8px 7px;text-align:right;white-space:nowrap}
+table.cmp th{color:var(--muted);font-size:11.5px;font-weight:700}
+table.cmp th:first-child,table.cmp td:first-child{text-align:left}
+table.cmp tr:last-child td{border-bottom:none}
+.sse-log{max-height:180px;overflow:auto}
+.step-list{display:flex;flex-direction:column;gap:7px;margin-top:11px}
+.step{
+  display:grid;grid-template-columns:24px 1fr auto;gap:9px;align-items:center;
+  border:1px solid var(--border-soft);border-radius:10px;background:var(--input);padding:8px 10px;
+}
+.step .dot{
+  width:22px;height:22px;border-radius:50%;border:1px solid var(--border);background:var(--surface3);
+  display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;font-weight:800;
+}
+.step.running .dot{border-color:var(--yellow);color:var(--yellow)}
+.step.ok .dot{border-color:rgba(63,185,80,.6);color:#7ee787;background:rgba(63,185,80,.1)}
+.step.err .dot{border-color:rgba(248,81,73,.6);color:#ffb4ae;background:rgba(248,81,73,.1)}
+.step .name{font-size:12.8px;font-weight:650;line-height:1.3;word-break:keep-all}
+.step .detail{font-size:11.5px;color:var(--muted);word-break:break-all}
+.step .meta{text-align:right;font-size:11px;color:var(--muted);white-space:nowrap}
+.step .meta b{color:var(--text);font-size:12px}
+
+/* ---------- 인스펙터 ---------- */
+.history{display:flex;flex-direction:column;gap:7px;max-height:300px;overflow:auto;padding-right:2px}
+.hist-item{
+  display:grid;grid-template-columns:auto 1fr auto;gap:9px;align-items:center;width:100%;text-align:left;
+  border:1px solid var(--border-soft);border-radius:9px;background:var(--input);color:var(--text);padding:8px 10px;
+}
+.hist-item:hover{border-color:#484f58}
+.hist-item.selected{border-color:var(--accent)}
+.hist-item .path{font-size:12.3px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hist-item .sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.method{font-size:10.5px;font-weight:800;letter-spacing:.4px;padding:2px 6px;border-radius:5px;border:1px solid var(--border);background:var(--surface3)}
+.method.GET{color:#7ee787}.method.POST{color:#a5d6ff}.method.PUT{color:#f0c674}.method.DELETE{color:#ffb4ae}
+.raw-tabs{display:flex;gap:6px;margin-bottom:9px}
+.raw-tabs button{
+  flex:1;min-height:33px;border-radius:7px;border:1px solid var(--border);background:var(--surface2);
+  color:var(--muted);font-size:12.5px;font-weight:650;
+}
+.raw-tabs button.active{color:var(--text);background:var(--surface3);box-shadow:inset 0 -2px 0 var(--accent)}
+.toast{
+  position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);z-index:100;opacity:0;pointer-events:none;
+  background:var(--surface3);border:1px solid var(--border);color:var(--text);border-radius:10px;
+  padding:11px 16px;font-size:13px;font-weight:600;box-shadow:var(--shadow);transition:opacity .2s,transform .2s;max-width:min(92vw,560px);text-align:center;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.footer{max-width:1560px;margin:0 auto;padding:0 20px 30px;color:var(--faint);font-size:12px;display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between}
+
+/* ---------- 반응형 ---------- */
+@media (max-width:1240px){
+  .layout{grid-template-columns:320px minmax(350px,440px) 1fr}
+}
+@media (max-width:1080px){
+  .layout{grid-template-columns:minmax(300px,380px) minmax(340px,440px);justify-content:center}
+  .col.inspector{grid-column:1/-1}
+}
+@media (max-width:760px){
+  .layout{grid-template-columns:1fr;padding:12px 10px 28px;gap:14px}
+  .topbar{padding:8px 12px}
+  .brand-sub{display:none}
+  .phone{max-width:none;border-radius:30px;padding:7px}
+  .phone-screen{border-radius:24px;height:auto;min-height:0}
+  .phone-body{overflow:visible}
+  .grid3{grid-template-columns:1fr 1fr}
+  .kv{grid-template-columns:104px 1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.001s!important;transition-duration:.001s!important}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 9V4"/><path d="m9 6 3-3 3 3"/><path d="M2.5 21h19"/></svg>
+    </div>
+    <div>
+      <div class="brand-name">SUNSET GATEWAY</div>
+      <div class="brand-sub">HTML CLIENT TEST</div>
+    </div>
+  </div>
+  <div class="topbar-spacer"></div>
+  <span class="conn-badge" id="connBadge"><span class="conn-dot"></span><span id="connText">연결 확인 전</span></span>
+  <button class="btn primary" id="btnRunAllTop" type="button">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>
+    전체 시나리오 실행
+  </button>
+</header>
+
+<main class="layout">
+
+  <!-- ============ 왼쪽: 설정 + CORS 안내 ============ -->
+  <div class="col">
+    <section class="panel" aria-labelledby="settingsTitle">
+      <div class="panel-head">
+        <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/></svg></span>
+        <div>
+          <h2 id="settingsTitle">접속 설정</h2>
+          <div class="sub">게이트웨이 주소 · 라우트 · 클라이언트 키</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="cfgBase">게이트웨이 주소</label>
+        <input class="input mono" id="cfgBase" type="url" value="http://localhost:8280" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="cfgSlug">라우트 슬러그</label>
+          <input class="input mono" id="cfgSlug" type="text" value="sample" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="cfgAppId">클라이언트 앱 ID <span class="hint">(AAD)</span></label>
+          <input class="input mono" id="cfgAppId" type="text" value="demo-web" spellcheck="false" autocomplete="off">
+        </div>
+      </div>
+      <div style="height:11px"></div>
+      <div class="field">
+        <label for="cfgApiKey">API 키 <span class="hint">x-api-key</span></label>
+        <input class="input mono" id="cfgApiKey" type="text" value="sg_demo_local_only_change_me" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="cfgEncKey">암호화 키 <span class="hint">base64 · 32바이트</span></label>
+        <input class="input mono" id="cfgEncKey" type="text" value="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" spellcheck="false" autocomplete="off">
+      </div>
+
+      <div class="notice" style="margin:4px 0 12px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        <div>기본 API 키·암호화 키와 데모 계정(<span class="mono">demo / demo1234</span>)은 <b>로컬 데모 전용</b>입니다.
+        운영에서는 콘솔에서 발급한 키로 교체하고 데모 클라이언트(<span class="mono">demo-web</span>)를 삭제하십시오.</div>
+      </div>
+
+      <div class="btn-grid">
+        <button class="btn" id="btnPresetGateway" type="button">게이트웨이 8280 직접</button>
+        <button class="btn" id="btnPresetProxy" type="button">테스트 앱 3201 프록시</button>
+        <button class="btn ghost" id="btnResetDemo" type="button">데모 기본값 복원</button>
+        <button class="btn ghost" id="btnClearSaved" type="button">저장된 설정 지우기</button>
+      </div>
+      <p class="small muted" style="margin:10px 0 0">설정은 이 브라우저의 localStorage에만 저장됩니다. 비밀번호·세션·로그인 토큰은 저장하지 않습니다.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="corsTitle">
+      <div class="panel-head">
+        <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/><path d="m9 11.5 2 2 4-4.5"/></svg></span>
+        <div>
+          <h2 id="corsTitle">CORS 안내</h2>
+          <div class="sub">파일로 열면 브라우저가 막을 수 있습니다</div>
+        </div>
+      </div>
+      <div id="corsNotice"></div>
+      <hr class="sep">
+      <p class="small" style="margin:0 0 8px"><b>방법 1 · 게이트웨이에 오리진 허용</b><br>
+      <span class="muted">게이트웨이 실행 환경 변수에 이 페이지의 오리진을 넣고 재시작하십시오. 파일로 연 페이지는 오리진이 <span class="mono">null</span>로 전송됩니다.</span></p>
+      <div class="codebox"><pre id="corsSnippet"></pre></div>
+      <p class="small muted" style="margin:8px 0 0">주의: 현재 게이트웨이 CORS는 허용 메서드가 <span class="mono">GET, HEAD, POST</span>뿐이라,
+      다른 오리진에서는 <b>수정(PUT)·삭제(DELETE)</b>가 프리플라이트에서 막힙니다. 그 두 가지는 아래 프록시 경유(같은 오리진)에서 실행하십시오.</p>
+      <hr class="sep">
+      <p class="small" style="margin:0 0 8px"><b>방법 2 · 클라이언트 테스트 앱(3201) 프록시 경유</b><br>
+      <span class="muted">테스트 앱은 <span class="mono">/gw/* · /health · /ready</span>를 같은 오리진으로 중계하므로 CORS 없이 전 시나리오가 동작합니다.
+      이 파일을 그 앱과 같은 오리진에서 서빙하거나, 테스트 앱 화면에서 같은 시나리오를 실행하십시오.
+      파일로 연 채 주소만 3201로 바꾸면 여전히 다른 오리진이라 브라우저가 막을 수 있습니다.</span></p>
+      <div class="codebox"><pre>npm run dev -w @sunset/client-test
+# http://localhost:3201</pre></div>
+    </section>
+
+    <section class="panel" aria-labelledby="stateTitle">
+      <div class="panel-head">
+        <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+        <div>
+          <h2 id="stateTitle">현재 상태</h2>
+          <div class="sub">로그인 · 세션 · 선택 항목</div>
+        </div>
+      </div>
+      <dl class="kv" id="stateKv"></dl>
+    </section>
+  </div>
+
+  <!-- ============ 가운데: 모바일 단말 ============ -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="phone-status">
+          <span id="phoneClock">--:--</span>
+          <span class="phone-notch" aria-hidden="true"></span>
+          <span class="icons" aria-hidden="true">
+            <svg width="15" height="11" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1" opacity=".45"/></svg>
+            <svg width="22" height="11" viewBox="0 0 25 12" fill="none" stroke="currentColor"><rect x=".7" y=".7" width="20" height="10.6" rx="3"/><rect x="2.4" y="2.4" width="13" height="7.2" rx="1.6" fill="currentColor" stroke="none"/><path d="M23.4 4v4" stroke-linecap="round"/></svg>
+          </span>
+        </div>
+        <div class="phone-appbar">
+          <span class="mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 9V4"/><path d="m9 6 3-3 3 3"/><path d="M2.5 21h19"/></svg>
+          </span>
+          <div class="grow">
+            <h1>게이트웨이 클라이언트</h1>
+            <div class="sub">MOBILE SAMPLE · <span id="appbarRoute">/gw/sample</span></div>
+          </div>
+          <span class="badge" id="appbarBadge">대기</span>
+        </div>
+
+        <div class="phone-body" id="phoneBody">
+
+          <!-- 서비스 타입 (원본 느낌) -->
+          <section class="scenario" aria-labelledby="svcTitle">
+            <div class="scenario-head">
+              <span class="num">0</span>
+              <div class="grow"><h3 id="svcTitle">서비스 타입 전송</h3><div class="desc">원본 샘플처럼 타입을 고르고 필드를 넣어 전송합니다</div></div>
+            </div>
+            <div class="field">
+              <label for="svcType">서비스 타입</label>
+              <select class="input" id="svcType">
+                <option value="login">로그인 · POST /auth/login</option>
+                <option value="logout">로그아웃 · POST /auth/logout</option>
+                <option value="select" selected>조회 · GET /items</option>
+                <option value="insert">등록 · POST /items</option>
+                <option value="update">수정 · PUT /items/:id</option>
+                <option value="delete">삭제 · DELETE /items/:id</option>
+                <option value="echo">에코 · POST /echo</option>
+              </select>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="svcIdx">IDX <span class="hint">아이템 ID</span></label><input class="input mono" id="svcIdx" type="text" placeholder="조회·등록 후 자동 입력"></div>
+              <div class="field"><label for="svcTemp1">TEMP1 <span class="hint">이름</span></label><input class="input" id="svcTemp1" type="text" value="HTML 클라이언트 테스트 항목"></div>
+              <div class="field"><label for="svcTemp2">TEMP2 <span class="hint">카테고리</span></label><input class="input" id="svcTemp2" type="text" value="테스트"></div>
+              <div class="field"><label for="svcTemp3">TEMP3 <span class="hint">설명</span></label><input class="input" id="svcTemp3" type="text" value="서비스 타입 전송으로 만든 항목입니다."></div>
+            </div>
+            <div style="height:11px"></div>
+            <div class="field">
+              <label>전송 암호화</label>
+              <div class="seg" id="svcEncSeg" role="group" aria-label="전송 암호화 방식">
+                <button type="button" data-mode="off" class="active">끄기</button>
+                <button type="button" data-mode="v2">v2 전체</button>
+                <button type="button" data-mode="field">필드만</button>
+              </div>
+              <p class="tiny muted" style="margin:6px 0 0">필드만: TEMP3(설명)만 <span class="mono">{"$enc": …}</span>로 바꿔 보냅니다. 본문 없는 조회·삭제는 평문으로 나갑니다.</p>
+            </div>
+            <button class="btn primary block" id="btnSvcSend" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+              전송
+            </button>
+            <div class="result" id="svcResult"></div>
+          </section>
+
+          <!-- 1 연결 -->
+          <section class="scenario" aria-labelledby="connTitle">
+            <div class="scenario-head">
+              <span class="num">1</span>
+              <div class="grow"><h3 id="connTitle">연결 확인</h3><div class="desc">GET /health · GET /ready 실제 응답</div></div>
+              <span class="badge" id="connStepBadge">대기</span>
+            </div>
+            <button class="btn primary block" id="btnConnect" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+              연결 확인
+            </button>
+            <div class="result" id="connResult"></div>
+          </section>
+
+          <!-- 2 로그인/세션 -->
+          <section class="scenario" aria-labelledby="authTitle">
+            <div class="scenario-head">
+              <span class="num">2</span>
+              <div class="grow"><h3 id="authTitle">로그인 · 세션</h3><div class="desc">샘플 계정 로그인과 게이트웨이 세션 발급</div></div>
+              <span class="badge" id="authBadge">로그아웃 상태</span>
+            </div>
+            <div class="grid2">
+              <div class="field"><label for="loginUser">아이디</label><input class="input" id="loginUser" type="text" value="demo" autocomplete="username"></div>
+              <div class="field"><label for="loginPass">비밀번호</label><input class="input" id="loginPass" type="password" value="demo1234" autocomplete="current-password"></div>
+            </div>
+            <div style="height:11px"></div>
+            <div class="btn-grid">
+              <button class="btn primary" id="btnLogin" type="button">로그인</button>
+              <button class="btn" id="btnMe" type="button">내 정보 체크</button>
+              <button class="btn" id="btnSession" type="button">세션 발급</button>
+              <button class="btn" id="btnSessionCheck" type="button">세션 체크</button>
+              <button class="btn danger" id="btnLogout" type="button">로그아웃</button>
+              <button class="btn ghost" id="btnSessionClear" type="button">세션 버리기</button>
+            </div>
+            <p class="tiny muted" style="margin:9px 0 0">세션 체크는 발급받은 <span class="mono">x-session-token</span>을 붙여 에코를 호출하고, 토큰 없이도 한 번 더 불러 차이를 보여줍니다.
+            라우트에 <span class="mono">sessionRequired</span>가 켜져 있으면 토큰 없는 호출은 401로 거부됩니다.</p>
+            <div class="result" id="authResult"></div>
+          </section>
+
+          <!-- 3 에코 -->
+          <section class="scenario" aria-labelledby="echoTitle">
+            <div class="scenario-head">
+              <span class="num">3</span>
+              <div class="grow"><h3 id="echoTitle">에코</h3><div class="desc">보낸 필드와 헤더가 그대로 돌아오는지 확인</div></div>
+            </div>
+            <div class="field"><label for="echoMsg">메시지</label><input class="input" id="echoMsg" type="text" value="안녕하세요, SUNSET GATEWAY"></div>
+            <div class="grid2">
+              <div class="field"><label for="echoTemp1">TEMP1</label><input class="input" id="echoTemp1" type="text" value="TEMP1"></div>
+              <div class="field"><label for="echoTemp2">TEMP2</label><input class="input" id="echoTemp2" type="text" value="TEMP2"></div>
+            </div>
+            <div style="height:11px"></div>
+            <button class="btn primary block" id="btnEcho" type="button">에코 전송</button>
+            <div class="result" id="echoResult"></div>
+          </section>
+
+          <!-- 4 CRUD -->
+          <section class="scenario" aria-labelledby="crudTitle">
+            <div class="scenario-head">
+              <span class="num">4</span>
+              <div class="grow"><h3 id="crudTitle">CRUD</h3><div class="desc">조회 · 등록 · 수정 · 삭제 (샘플 아이템)</div></div>
+              <span class="badge" id="crudBadge">선택 없음</span>
+            </div>
+            <div class="row">
+              <div class="grow field" style="margin:0"><label for="crudQ">검색어</label><input class="input" id="crudQ" type="search" placeholder="이름·설명·카테고리"></div>
+              <button class="btn" id="btnCrudList" type="button" style="margin-top:21px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                조회
+              </button>
+            </div>
+            <div id="crudList"></div>
+            <hr class="sep">
+            <div class="field"><label for="crudName">이름</label><input class="input" id="crudName" type="text" value="HTML 클라이언트에서 등록한 항목"></div>
+            <div class="field"><label for="crudDesc">설명</label><input class="input" id="crudDesc" type="text" value="게이트웨이를 거쳐 샘플 서비스에 저장됩니다."></div>
+            <div class="grid3">
+              <div class="field"><label for="crudCategory">카테고리</label><input class="input" id="crudCategory" type="text" value="테스트"></div>
+              <div class="field"><label for="crudPrice">가격</label><input class="input" id="crudPrice" type="number" min="0" step="100" value="12000"></div>
+              <div class="field"><label for="crudStock">재고</label><input class="input" id="crudStock" type="number" min="0" step="1" value="7"></div>
+            </div>
+            <div style="height:11px"></div>
+            <div class="btn-grid">
+              <button class="btn primary" id="btnCrudCreate" type="button">등록</button>
+              <button class="btn" id="btnCrudGet" type="button">선택 항목 조회</button>
+              <button class="btn" id="btnCrudUpdate" type="button">선택 항목 수정</button>
+              <button class="btn danger" id="btnCrudDelete" type="button">선택 항목 삭제</button>
+            </div>
+            <div class="result" id="crudResult"></div>
+          </section>
+
+          <!-- 5 파일 -->
+          <section class="scenario" aria-labelledby="fileTitle">
+            <div class="scenario-head">
+              <span class="num">5</span>
+              <div class="grow"><h3 id="fileTitle">파일 업로드 · 다운로드</h3><div class="desc">멀티파트 업로드 진행률과 다운로드 검증</div></div>
+              <span class="badge" id="fileBadge">선택 없음</span>
+            </div>
+            <div class="field">
+              <label for="fileInput">업로드할 파일</label>
+              <input class="input" id="fileInput" type="file">
+            </div>
+            <div class="btn-grid">
+              <button class="btn" id="btnFileSample" type="button">샘플 파일 만들기</button>
+              <button class="btn primary" id="btnFileUpload" type="button">업로드</button>
+              <button class="btn" id="btnFileList" type="button">파일 목록 조회</button>
+              <button class="btn" id="btnFileDownload" type="button">선택 파일 다운로드</button>
+            </div>
+            <div class="progress" id="uploadProgress"><i></i></div>
+            <p class="tiny muted" id="uploadProgressText" style="margin:7px 0 0;display:none"></p>
+            <div id="fileList"></div>
+            <div class="result" id="fileResult"></div>
+          </section>
+
+          <!-- 6 암호화 비교 -->
+          <section class="scenario" aria-labelledby="encTitle">
+            <div class="scenario-head">
+              <span class="num">6</span>
+              <div class="grow"><h3 id="encTitle">암호화 비교</h3><div class="desc">끄기 · v2 전체 · 필드만 — 전송 바이트와 시간</div></div>
+            </div>
+            <div class="field"><label for="encName">이름 (평문으로 남는 필드)</label><input class="input" id="encName" type="text" value="암호화 비교 테스트"></div>
+            <div class="field"><label for="encSecret">민감 필드 secret</label><input class="input" id="encSecret" type="text" value="주민번호-대체-민감값-1234"></div>
+            <div class="field"><label for="encMemo">메모 (본문 크기 조절)</label><textarea class="input" id="encMemo">게이트웨이는 복호화 지점입니다. 기본 보호는 TLS이고, 본문 암호화는 라우트별 선택 옵션입니다. v2 프레임은 평문 대비 29바이트(버전 1 + nonce 12 + 태그 16)만 더합니다.</textarea></div>
+            <button class="btn primary block" id="btnEncCompare" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.4" fill="currentColor" stroke="none"/></svg>
+              세 방식 모두 전송해 비교
+            </button>
+            <div id="encCompare"></div>
+            <div class="result" id="encResult"></div>
+          </section>
+
+          <!-- 7 SSE -->
+          <section class="scenario" aria-labelledby="sseTitle">
+            <div class="scenario-head">
+              <span class="num">7</span>
+              <div class="grow"><h3 id="sseTitle">SSE 수신</h3><div class="desc">GET /events 스트림을 실제로 읽습니다</div></div>
+              <span class="badge" id="sseBadge">중지됨</span>
+            </div>
+            <div class="btn-grid">
+              <button class="btn primary" id="btnSseStart" type="button">수신 시작</button>
+              <button class="btn danger" id="btnSseStop" type="button" disabled>수신 중지</button>
+            </div>
+            <div class="result" id="sseResult"></div>
+          </section>
+
+          <!-- 8 오류 -->
+          <section class="scenario" aria-labelledby="errTitle">
+            <div class="scenario-head">
+              <span class="num">8</span>
+              <div class="grow"><h3 id="errTitle">오류 케이스</h3><div class="desc">거부되어야 정상인 호출들</div></div>
+            </div>
+            <div class="btn-grid">
+              <button class="btn" data-error-case="badKey" type="button">잘못된 API 키 · 401</button>
+              <button class="btn" data-error-case="noRoute" type="button">없는 라우트 · 404</button>
+              <button class="btn" data-error-case="validation" type="button">빈 이름 등록 · 400</button>
+              <button class="btn" data-error-case="badLogin" type="button">틀린 비밀번호 · 401</button>
+            </div>
+            <div class="result" id="errResult"></div>
+          </section>
+
+          <!-- 9 전체 -->
+          <section class="scenario" aria-labelledby="allTitle">
+            <div class="scenario-head">
+              <span class="num">9</span>
+              <div class="grow"><h3 id="allTitle">전체 시나리오</h3><div class="desc">단계별 실제 결과 · 상태 코드 · ms · 추적 ID</div></div>
+              <span class="badge" id="allBadge">대기</span>
+            </div>
+            <button class="btn primary block" id="btnRunAll" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>
+              원클릭 전체 실행
+            </button>
+            <div id="allSteps"></div>
+            <div class="result" id="allResult"></div>
+          </section>
+
+        </div>
+        <div class="phone-home" aria-hidden="true"></div>
+      </div>
+    </div>
+    <p class="small muted" style="margin:0;text-align:center">모바일 단말 프레임 안에서 전 시나리오가 실제로 동작합니다.<br>요청·응답 원문은 오른쪽 인스펙터에서 확인하십시오.</p>
+  </div>
+
+  <!-- ============ 오른쪽: 인스펙터 ============ -->
+  <div class="col inspector">
+    <section class="panel" aria-labelledby="histTitle">
+      <div class="panel-head">
+        <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3.5 2"/></svg></span>
+        <div>
+          <h2 id="histTitle">요청 기록</h2>
+          <div class="sub">최근 호출부터 · 눌러서 원문 보기</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn sm ghost" id="btnClearHistory" type="button">지우기</button>
+      </div>
+      <div class="history" id="history"><div class="empty" style="margin:0">아직 호출이 없습니다. 연결 확인부터 실행해 보십시오.</div></div>
+    </section>
+
+    <section class="panel" aria-labelledby="rawTitle">
+      <div class="panel-head">
+        <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6"/><path d="m16 6 6 6-6 6"/></svg></span>
+        <div>
+          <h2 id="rawTitle">요청 · 응답 원문</h2>
+          <div class="sub" id="rawSub">선택한 호출의 실제 전송 내용 (비밀값은 가림)</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn sm" id="btnCopyRaw" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          복사
+        </button>
+      </div>
+      <div class="raw-tabs" role="group" aria-label="원문 보기 전환">
+        <button type="button" data-raw="request" class="active">요청</button>
+        <button type="button" data-raw="response">응답</button>
+        <button type="button" data-raw="both">둘 다</button>
+      </div>
+      <div class="codebox" style="max-height:520px"><pre id="rawPre">호출을 실행하면 여기에 원문이 표시됩니다.</pre></div>
+    </section>
+  </div>
+</main>
+
+<footer class="footer">
+  <span>SUNSET GATEWAY HTML 클라이언트 테스트 · 단일 파일 · 외부 CDN 없음 · 오프라인에서도 화면은 뜹니다</span>
+  <span class="mono" id="footerOrigin"></span>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   SUNSET GATEWAY HTML 클라이언트 테스트
+   - 외부 라이브러리 없이 fetch / XMLHttpRequest / WebCrypto만 사용합니다.
+   - v2 암호화 프레임·AAD는 sdk/typescript/src/crypto.ts 규격을 그대로 따릅니다.
+     프레임: [0x02][nonce 12B][ciphertext + GCM 태그 16B]  (AES-256-GCM)
+     요청 AAD:  sunset-gateway/v2|{routeSlug}|{clientAppId}
+     응답 AAD:  sunset-gateway/v2-response|{routeSlug}|{clientAppId}
+     필드 암호화: 값 자리에 {"$enc":"<base64url v2 프레임>"}, 헤더 x-sunset-encrypted-fields
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const DEMO = {
+  base: 'http://localhost:8280', slug: 'sample', appId: 'demo-web',
+  apiKey: 'sg_demo_local_only_change_me',
+  encKey: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=', // 로컬 데모 전용 (32바이트)
+};
+const SETTINGS_KEY = 'sunset-gateway-html-client-settings';
+const state = {
+  authToken: null, authUser: null,
+  sessionToken: null, sessionExpiresAt: null,
+  selectedItem: null, items: [],
+  selectedFile: null, files: [],
+  sampleFile: null,
+  svcEncMode: 'off',
+  history: [], selectedHistoryId: null, rawMode: 'request',
+  sseAbort: null, sseCount: 0,
+  runningAll: false,
+};
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/* ---------- 작은 도구 ---------- */
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function pretty(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') {
+    try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+  }
+  return JSON.stringify(value, null, 2);
+}
+function maskSecret(value) {
+  const text = String(value ?? '');
+  if (!text) return '';
+  if (text.length <= 8) return '••••';
+  return `${text.slice(0, 4)}••••${text.slice(-2)} (${text.length}자)`;
+}
+function maskDeep(value) {
+  if (Array.isArray(value)) return value.map(maskDeep);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = /^(password|token|sessionToken|apiKey|authorization|x-api-key|x-session-token)$/i.test(key)
+        ? maskSecret(item) : maskDeep(item);
+    }
+    return out;
+  }
+  return value;
+}
+function fmtBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '-';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+function fmtMs(ms) { return `${Math.round(ms)} ms`; }
+function newTraceId() {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `html-${Date.now().toString(36)}-${rand}`;
+}
+let toastTimer = null;
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+}
+async function withBusy(button, fn) {
+  if (!button) return fn();
+  const original = button.innerHTML;
+  button.disabled = true;
+  button.innerHTML = '<span class="spin" aria-hidden="true"></span> 실행 중…';
+  try { return await fn(); }
+  finally { button.disabled = false; button.innerHTML = original; }
+}
+function setBadge(el, text, kind) {
+  el.textContent = text;
+  el.className = `badge${kind ? ` ${kind}` : ''}`;
+}
+function setConn(kind, text) {
+  $('connBadge').className = `conn-badge${kind ? ` ${kind}` : ''}`;
+  $('connText').textContent = text;
+  setBadge($('appbarBadge'), text, kind === 'ok' ? 'ok' : kind === 'bad' ? 'err' : kind === 'busy' ? 'warn' : '');
+}
+
+/* ---------- 설정 ---------- */
+function cfg() {
+  return {
+    base: $('cfgBase').value.trim().replace(/\/+$/, '') || DEMO.base,
+    slug: $('cfgSlug').value.trim().replace(/^\/+|\/+$/g, '') || DEMO.slug,
+    appId: $('cfgAppId').value.trim(),
+    apiKey: $('cfgApiKey').value.trim(),
+    encKey: $('cfgEncKey').value.trim(),
+  };
+}
+function gwPath(path, slugOverride) {
+  const slug = slugOverride || cfg().slug;
+  return `/gw/${slug}${path.startsWith('/') ? path : `/${path}`}`;
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg())); } catch { /* 저장 불가 환경 무시 */ }
+}
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+    if (!saved) return;
+    if (saved.base) $('cfgBase').value = saved.base;
+    if (saved.slug) $('cfgSlug').value = saved.slug;
+    if (saved.appId) $('cfgAppId').value = saved.appId;
+    if (saved.apiKey) $('cfgApiKey').value = saved.apiKey;
+    if (saved.encKey) $('cfgEncKey').value = saved.encKey;
+  } catch { /* 깨진 저장값 무시 */ }
+}
+function applyDemoDefaults() {
+  $('cfgBase').value = DEMO.base; $('cfgSlug').value = DEMO.slug; $('cfgAppId').value = DEMO.appId;
+  $('cfgApiKey').value = DEMO.apiKey; $('cfgEncKey').value = DEMO.encKey;
+  refreshSettingsUi(); saveSettings();
+}
+function refreshSettingsUi() {
+  const { base, slug } = cfg();
+  $('appbarRoute').textContent = `/gw/${slug}`;
+  const origin = location.protocol === 'file:' ? 'null (파일로 연 페이지)' : location.origin;
+  $('footerOrigin').textContent = `origin: ${origin} → ${base}`;
+  const corsOriginValue = location.protocol === 'file:' ? 'null' : location.origin;
+  $('corsSnippet').textContent =
+    `# 게이트웨이 실행 환경 변수 (재시작 필요)\nCORS_ORIGINS=${corsOriginValue}\n\n# 콘솔(3200)과 함께 허용하는 예\nCORS_ORIGINS=${corsOriginValue},http://localhost:3200`;
+  const notice = $('corsNotice');
+  let kind = 'info'; let html = '';
+  if (location.protocol === 'file:') {
+    kind = '';
+    html = `<div><b>지금 파일(file://)로 열려 있습니다.</b> 브라우저는 이 페이지를 오리진 <span class="mono">null</span>로 취급하므로,
+      게이트웨이가 <span class="mono">CORS_ORIGINS=null</span>을 허용하지 않으면 호출이 CORS로 막힙니다.
+      화면 자체는 오프라인에서도 뜨지만, 실제 호출에는 아래 두 방법 중 하나가 필요합니다.</div>`;
+  } else if (base === location.origin) {
+    kind = 'good';
+    html = `<div><b>같은 오리진입니다.</b> 게이트웨이 주소가 이 페이지와 같은 오리진이라 CORS 제한 없이 전 시나리오가 동작합니다.</div>`;
+  } else {
+    html = `<div>이 페이지 오리진은 <span class="mono">${escapeHtml(location.origin)}</span>이고 게이트웨이는 <span class="mono">${escapeHtml(base)}</span>입니다.
+      게이트웨이 <span class="mono">CORS_ORIGINS</span>에 이 오리진이 없으면 호출이 막힙니다.</div>`;
+  }
+  if (/:3201(\/|$)/.test(base) && location.origin !== base) {
+    html += `<div style="margin-top:7px">주소가 3201 프록시를 가리키지만 이 페이지와 오리진이 달라 여전히 CORS 대상입니다.
+      같은 오리진에서 서빙되거나 테스트 앱 화면에서 실행할 때 프록시 효과가 납니다.</div>`;
+  }
+  notice.innerHTML = `<div class="notice ${kind}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg>
+    ${html}</div>`;
+  renderState();
+}
+function renderState() {
+  const rows = [
+    ['게이트웨이', `<span class="mono">${escapeHtml(cfg().base)}</span>`],
+    ['라우트', `<span class="mono">/gw/${escapeHtml(cfg().slug)}</span>`],
+    ['로그인', state.authUser
+      ? `${escapeHtml(state.authUser.displayName || state.authUser.username)} <span class="mono muted">(${escapeHtml(state.authUser.username)})</span>`
+      : '<span class="muted">로그아웃 상태</span>'],
+    ['세션', state.sessionToken
+      ? `<span class="mono">${escapeHtml(maskSecret(state.sessionToken))}</span><br><span class="muted">만료 ${escapeHtml(state.sessionExpiresAt || '-')}</span>`
+      : '<span class="muted">발급 전</span>'],
+    ['선택 아이템', state.selectedItem ? escapeHtml(state.selectedItem.name) : '<span class="muted">없음</span>'],
+    ['선택 파일', state.selectedFile ? escapeHtml(state.selectedFile.originalName) : '<span class="muted">없음</span>'],
+  ];
+  $('stateKv').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  setBadge($('authBadge'), state.authUser ? `로그인: ${state.authUser.username}` : '로그아웃 상태', state.authUser ? 'ok' : '');
+  setBadge($('crudBadge'), state.selectedItem ? '1개 선택됨' : '선택 없음', state.selectedItem ? 'info' : '');
+  setBadge($('fileBadge'), state.selectedFile ? '1개 선택됨' : '선택 없음', state.selectedFile ? 'info' : '');
+}
+
+/* ---------- WebCrypto v2 (SDK 규격 동일) ---------- */
+const V2_CONTENT_TYPE = 'application/vnd.sunset.encrypted';
+let cachedKey = null; let cachedKeySource = '';
+function base64ToBytes(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function encryptionKey() {
+  const source = cfg().encKey;
+  if (cachedKey && cachedKeySource === source) return cachedKey;
+  if (!window.crypto?.subtle) {
+    throw new Error('이 환경에서는 WebCrypto(crypto.subtle)를 쓸 수 없습니다. HTTPS 또는 localhost에서 열어 주십시오.');
+  }
+  const raw = base64ToBytes(source);
+  if (raw.length !== 32) throw new Error(`암호화 키는 base64 32바이트여야 합니다. 현재 ${raw.length}바이트입니다.`);
+  cachedKey = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  cachedKeySource = source;
+  return cachedKey;
+}
+function aad(response) {
+  const { slug, appId } = cfg();
+  return response ? `sunset-gateway/v2-response|${slug}|${appId}` : `sunset-gateway/v2|${slug}|${appId}`;
+}
+async function gzipMaybe(bytes) {
+  // SDK와 동일: 평문 1KB 이상일 때만, 실제로 작아질 때만 gzip 후 암호화
+  if (bytes.length < 1024 || typeof CompressionStream === 'undefined') return { bytes, compressed: false };
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    const gzipped = new Uint8Array(await new Response(stream).arrayBuffer());
+    return gzipped.length < bytes.length ? { bytes: gzipped, compressed: true } : { bytes, compressed: false };
+  } catch { return { bytes, compressed: false }; }
+}
+async function gunzip(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function encryptFrame(plaintextBytes, { response = false, compress = true } = {}) {
+  const key = await encryptionKey();
+  const prepared = compress ? await gzipMaybe(plaintextBytes) : { bytes: plaintextBytes, compressed: false };
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: enc.encode(aad(response)), tagLength: 128 },
+    key, prepared.bytes,
+  ));
+  const frame = new Uint8Array(13 + sealed.length);
+  frame[0] = 0x02;
+  frame.set(nonce, 1);
+  frame.set(sealed, 13);
+  return { frame, compressed: prepared.compressed };
+}
+async function decryptFrame(frame, { response = true, compressed = false } = {}) {
+  if (frame.length < 29) throw new Error('암호화 프레임이 너무 짧습니다.');
+  if (frame[0] !== 0x02) throw new Error(`지원하지 않는 암호화 프레임 버전입니다: 0x${frame[0].toString(16)}`);
+  const key = await encryptionKey();
+  const plain = new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: frame.subarray(1, 13), additionalData: enc.encode(aad(response)), tagLength: 128 },
+    key, frame.subarray(13),
+  ));
+  return compressed ? gunzip(plain) : plain;
+}
+async function encryptFieldsBody(body, fields) {
+  const copy = JSON.parse(JSON.stringify(body));
+  const done = [];
+  for (const field of fields) {
+    const parts = field.split('.').filter(Boolean);
+    let parent = copy;
+    for (const part of parts.slice(0, -1)) parent = parent?.[part];
+    const leaf = parts[parts.length - 1];
+    if (!parent || typeof parent !== 'object' || !(leaf in parent)) continue;
+    const { frame } = await encryptFrame(enc.encode(JSON.stringify(parent[leaf]) ?? 'null'), { compress: false });
+    parent[leaf] = { $enc: bytesToBase64Url(frame) };
+    done.push(field);
+  }
+  return { body: copy, fields: done };
+}
+function framePreview(frame) {
+  const hex = [...frame.subarray(0, 48)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+  return `[0x02][nonce 12B][ciphertext+tag ${frame.length - 13}B] 총 ${frame.length}B\nhex: ${hex}${frame.length > 48 ? ' …' : ''}\nbase64: ${bytesToBase64(frame)}`;
+}
+
+/* ---------- 기록 / 원문 ---------- */
+function recordHistory(entry) {
+  state.history.unshift(entry);
+  if (state.history.length > 60) state.history.length = 60;
+  state.selectedHistoryId = entry.id;
+  renderHistory(); renderRaw();
+  return entry;
+}
+function statusBadgeHtml(status, ok) {
+  if (status === 0) return '<span class="badge err">네트워크/CORS</span>';
+  return `<span class="badge ${ok ? 'ok' : 'err'}">HTTP ${status}</span>`;
+}
+function renderHistory() {
+  const box = $('history');
+  if (!state.history.length) {
+    box.innerHTML = '<div class="empty" style="margin:0">아직 호출이 없습니다. 연결 확인부터 실행해 보십시오.</div>';
+    return;
+  }
+  box.innerHTML = state.history.map((h) => `
+    <button type="button" class="hist-item ${h.id === state.selectedHistoryId ? 'selected' : ''}" data-history="${h.id}">
+      <span class="method ${h.method}">${h.method}</span>
+      <span style="min-width:0">
+        <span class="path" style="display:block">${escapeHtml(h.label)} · ${escapeHtml(h.path)}</span>
+        <span class="sub" style="display:block">추적 ${escapeHtml(h.traceId)} · 요청 ${fmtBytes(h.reqBytes)} · 응답 ${fmtBytes(h.resBytes)}</span>
+      </span>
+      <span style="text-align:right">${statusBadgeHtml(h.status, h.ok)}<span class="sub" style="display:block;margin-top:3px">${fmtMs(h.ms)}</span></span>
+    </button>`).join('');
+  box.querySelectorAll('[data-history]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedHistoryId = Number(el.dataset.history);
+      renderHistory(); renderRaw();
+    });
+  });
+}
+function renderRaw() {
+  const entry = state.history.find((h) => h.id === state.selectedHistoryId);
+  if (!entry) { $('rawPre').textContent = '호출을 실행하면 여기에 원문이 표시됩니다.'; return; }
+  $('rawSub').textContent = `${entry.label} · ${entry.method} ${entry.path} · 추적 ${entry.traceId}`;
+  if (state.rawMode === 'request') $('rawPre').textContent = entry.reqRaw;
+  else if (state.rawMode === 'response') $('rawPre').textContent = entry.resRaw;
+  else $('rawPre').textContent = `${entry.reqRaw}\n\n${'─'.repeat(56)}\n\n${entry.resRaw}`;
+}
+function resultHtml(result, extra = '') {
+  const trace = result.traceId ? `<span class="badge info mono">추적 ${escapeHtml(result.traceId)}</span>` : '';
+  const timing = `<span class="badge">${fmtMs(result.ms)}</span><span class="badge">요청 ${fmtBytes(result.reqBytes)}</span><span class="badge">응답 ${fmtBytes(result.resBytes)}</span>`;
+  const body = result.networkError
+    ? `<div class="notice bad"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+       <div><b>호출이 브라우저에서 막혔거나 서버에 닿지 못했습니다.</b><br>${escapeHtml(result.networkError)}<br>
+       <span class="muted">게이트웨이 실행 여부, 주소, 왼쪽 CORS 안내(CORS_ORIGINS / 3201 프록시)를 확인하십시오. 브라우저 콘솔의 CORS 메시지가 원인 구분에 도움이 됩니다.</span></div></div>`
+    : `<div class="codebox"><pre>${escapeHtml(pretty(maskDeep(result.data ?? result.text ?? '')))}</pre></div>`;
+  return `<div class="stat-row">${statusBadgeHtml(result.status, result.ok)}${timing}${trace}${extra}</div>${body}`;
+}
+function showResult(id, result, extra) {
+  const el = $(id);
+  el.innerHTML = resultHtml(result, extra);
+  el.classList.add('show');
+}
+function showMessage(id, html) {
+  const el = $(id);
+  el.innerHTML = html;
+  el.classList.add('show');
+}
+
+/* ---------- 핵심 호출 ---------- */
+let historySeq = 0;
+async function api(options) {
+  const {
+    label, method = 'GET', path, query, body, encryptMode = 'off', fieldPaths = ['secret'],
+    apiKeyOverride, useSession = true, useAuth = false, extraHeaders = {}, timeoutMs = 20000,
+  } = options;
+  const { base, appId, apiKey } = cfg();
+  const url = new URL(`${base}${path}`);
+  if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+  const traceId = newTraceId();
+  const headers = {
+    'x-client-app': appId || 'html-client',
+    'x-client-app-version': '1.0.0',
+    'x-client-os': 'web',
+    'x-client-device': 'html-single-file',
+    'x-request-id': traceId,
+    ...extraHeaders,
+  };
+  const keyToSend = apiKeyOverride === undefined ? apiKey : apiKeyOverride;
+  if (keyToSend) headers['x-api-key'] = keyToSend;
+  if (useSession && state.sessionToken) headers['x-session-token'] = state.sessionToken;
+  if (useAuth && state.authToken) headers.authorization = `Bearer ${state.authToken}`;
+
+  let sendBody; let reqBytes = 0; let reqBodyDisplay = '(본문 없음)';
+  const started = performance.now();
+  try {
+    if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
+      if (encryptMode === 'v2') {
+        const plainText = typeof body === 'string' ? body : JSON.stringify(body);
+        const { frame, compressed } = await encryptFrame(enc.encode(plainText));
+        sendBody = frame; reqBytes = frame.length;
+        headers['content-type'] = V2_CONTENT_TYPE;
+        headers['x-sunset-encrypted'] = 'v2';
+        headers['x-sunset-encrypt-response'] = 'v2';
+        if (compressed) headers['x-sunset-content-encoding'] = 'gzip';
+        reqBodyDisplay = `${framePreview(frame)}\n\n[암호화 전 평문 ${fmtBytes(enc.encode(plainText).length)}${compressed ? ' · gzip 후 암호화' : ''}]\n${pretty(maskDeep(body))}`;
+      } else if (encryptMode === 'field') {
+        const { body: fieldBody, fields } = await encryptFieldsBody(body, fieldPaths);
+        const text = JSON.stringify(fieldBody);
+        sendBody = text; reqBytes = enc.encode(text).length;
+        headers['content-type'] = 'application/json';
+        if (fields.length) headers['x-sunset-encrypted-fields'] = fields.join(',');
+        reqBodyDisplay = `${pretty(maskDeep(fieldBody))}\n\n[암호화된 필드: ${fields.join(', ') || '없음'}]`;
+      } else {
+        const text = typeof body === 'string' ? body : JSON.stringify(body);
+        sendBody = text; reqBytes = enc.encode(text).length;
+        headers['content-type'] = 'application/json';
+        reqBodyDisplay = pretty(maskDeep(body));
+      }
+    }
+  } catch (error) {
+    const result = {
+      ok: false, status: 0, ms: performance.now() - started, traceId, reqBytes, resBytes: 0,
+      data: null, text: '', networkError: `암호화 준비 실패: ${error.message}`,
+    };
+    recordHistory({
+      id: ++historySeq, label, method, path: url.pathname + url.search, status: 0, ok: false,
+      ms: result.ms, traceId, reqBytes, resBytes: 0,
+      reqRaw: `${method} ${url}\n\n${reqBodyDisplay}`, resRaw: result.networkError,
+    });
+    return result;
+  }
+
+  const maskedHeaders = Object.entries(headers).map(([k, v]) =>
+    `${k}: ${/api-key|session-token|authorization/i.test(k) ? maskSecret(v.replace(/^Bearer /, '')) : v}`).join('\n');
+  const reqRaw = `${method} ${url}\n${maskedHeaders}\n\n${reqBodyDisplay}`;
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method, headers, body: sendBody,
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
+  } catch (error) {
+    const ms = performance.now() - started;
+    const hint = location.protocol === 'file:'
+      ? '파일로 연 페이지라 CORS로 막혔을 가능성이 큽니다.'
+      : 'CORS 차단이거나 게이트웨이가 꺼져 있을 수 있습니다.';
+    const result = {
+      ok: false, status: 0, ms, traceId, reqBytes, resBytes: 0, data: null, text: '',
+      networkError: `${error.name}: ${error.message} — ${hint}`,
+    };
+    recordHistory({
+      id: ++historySeq, label, method, path: url.pathname + url.search, status: 0, ok: false,
+      ms, traceId, reqBytes, resBytes: 0, reqRaw,
+      resRaw: `(응답 없음)\n${result.networkError}`,
+    });
+    setConn('bad', '연결 실패');
+    return result;
+  }
+
+  const rawBytes = new Uint8Array(await response.arrayBuffer());
+  const ms = performance.now() - started;
+  const resHeaders = {};
+  response.headers.forEach((value, name) => { resHeaders[name] = value; });
+  const contentType = response.headers.get('content-type') || '';
+  const encryptedResponse = response.headers.get('x-sunset-encrypted') === 'v2'
+    || contentType.includes('application/vnd.sunset.encrypted');
+  let text = ''; let data = null; let decryptNote = '';
+  if (encryptedResponse && rawBytes.length) {
+    try {
+      const plain = await decryptFrame(rawBytes, {
+        response: true,
+        compressed: response.headers.get('x-sunset-content-encoding') === 'gzip',
+      });
+      text = dec.decode(plain);
+      decryptNote = `\n\n[복호화된 응답 본문]\n${pretty(maskDeep(safeJson(text)))}`;
+    } catch (error) {
+      text = '';
+      decryptNote = `\n\n[응답 복호화 실패] ${error.message} — 암호화 키와 앱 ID(AAD)를 확인하십시오.`;
+    }
+  } else if (!/^(image|application\/octet-stream|application\/pdf|application\/zip)/.test(contentType)) {
+    text = dec.decode(rawBytes);
+  }
+  data = safeJson(text);
+  const serverTrace = response.headers.get('x-sunset-request-id') || response.headers.get('x-request-id');
+  const result = {
+    ok: response.ok, status: response.status, ms, traceId: serverTrace || traceId,
+    reqBytes, resBytes: rawBytes.length, data, text, headers: resHeaders,
+    bytes: rawBytes, encryptedResponse,
+  };
+  const resBodyDisplay = encryptedResponse
+    ? `${framePreview(rawBytes)}${decryptNote}`
+    : text ? pretty(maskDeep(data ?? text))
+      : rawBytes.length ? `(바이너리 ${fmtBytes(rawBytes.length)}, ${contentType || '형식 미상'})` : '(본문 없음)';
+  recordHistory({
+    id: ++historySeq, label, method, path: url.pathname + url.search,
+    status: response.status, ok: response.ok, ms, traceId: result.traceId,
+    reqBytes, resBytes: rawBytes.length, reqRaw,
+    resRaw: `HTTP ${response.status} ${response.statusText}\n${Object.entries(resHeaders).map(([k, v]) => `${k}: ${v}`).join('\n') || '(읽을 수 있는 응답 헤더 없음 — CORS 노출 제한)'}\n\n${resBodyDisplay}`,
+  });
+  return result;
+}
+function safeJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+function errorDetail(result) {
+  if (result.networkError) return '네트워크/CORS 오류';
+  const err = result.data?.error;
+  return err ? `${err.code}: ${err.message}` : `HTTP ${result.status}`;
+}
+</script>
+
+<script>
+'use strict';
+/* ---------- 시나리오 동작 ---------- */
+async function doConnect() {
+  setConn('busy', '확인 중…');
+  const health = await api({ label: '연결 확인', path: '/health', apiKeyOverride: null, useSession: false });
+  const ready = await api({ label: '준비 상태', path: '/ready', apiKeyOverride: null, useSession: false });
+  const ok = health.ok;
+  setConn(ok ? 'ok' : 'bad', ok ? `연결됨 · ${cfg().base}` : '연결 실패');
+  setBadge($('connStepBadge'), ok ? `health ${health.status} · ready ${ready.status}` : '실패', ok ? 'ok' : 'err');
+  showMessage('connResult', `
+    <div class="stat-row">${statusBadgeHtml(health.status, health.ok)}<span class="badge">/health ${fmtMs(health.ms)}</span>
+    ${statusBadgeHtml(ready.status, ready.ok)}<span class="badge">/ready ${fmtMs(ready.ms)}</span></div>
+    <div class="codebox"><pre>GET /health\n${escapeHtml(pretty(maskDeep(health.data ?? health.networkError ?? health.text)))}\n\nGET /ready\n${escapeHtml(pretty(maskDeep(ready.data ?? ready.networkError ?? ready.text)))}</pre></div>`);
+  return { health, ready, ok, status: health.status, ms: health.ms + ready.ms, traceId: health.traceId };
+}
+
+async function doLogin() {
+  const result = await api({
+    label: '로그인', method: 'POST', path: gwPath('/auth/login'), useSession: false,
+    body: { username: $('loginUser').value.trim(), password: $('loginPass').value },
+  });
+  if (result.ok && result.data?.token) {
+    state.authToken = result.data.token;
+    state.authUser = result.data.user;
+    toast(`${state.authUser.displayName}님으로 로그인했습니다.`);
+  }
+  renderState();
+  showResult('authResult', result, result.ok ? '<span class="badge ok">토큰 보관 중</span>' : '');
+  return result;
+}
+async function doMe() {
+  const result = await api({ label: '내 정보 체크', path: gwPath('/auth/me'), useAuth: true });
+  showResult('authResult', result, state.authToken ? '' : '<span class="badge warn">로그인 토큰 없음</span>');
+  return result;
+}
+async function doLogout() {
+  const result = await api({ label: '로그아웃', method: 'POST', path: gwPath('/auth/logout'), useAuth: true, body: {} });
+  if (result.ok) { state.authToken = null; state.authUser = null; toast('로그아웃했습니다.'); }
+  renderState();
+  showResult('authResult', result);
+  return result;
+}
+async function doSession() {
+  const result = await api({ label: '세션 발급', method: 'POST', path: '/gw/_session', useSession: false, body: {} });
+  if (result.ok && result.data?.sessionToken) {
+    state.sessionToken = result.data.sessionToken;
+    state.sessionExpiresAt = result.data.expiresAt;
+    toast('세션을 발급받았습니다. 이후 호출에 자동 첨부됩니다.');
+  }
+  renderState();
+  showResult('authResult', result, result.ok ? `<span class="badge ok">만료 ${escapeHtml(state.sessionExpiresAt || '')}</span>` : '');
+  return result;
+}
+async function doSessionCheck() {
+  if (!state.sessionToken) {
+    showMessage('authResult', '<div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>먼저 <b>세션 발급</b>을 실행하십시오.</div></div>');
+    return null;
+  }
+  const withToken = await api({
+    label: '세션 체크(토큰 있음)', method: 'POST', path: gwPath('/echo'),
+    body: { check: 'session', withToken: true },
+  });
+  const withoutToken = await api({
+    label: '세션 체크(토큰 없음)', method: 'POST', path: gwPath('/echo'), useSession: false,
+    body: { check: 'session', withToken: false },
+  });
+  showMessage('authResult', `
+    <div class="stat-row">
+      <span class="badge ${withToken.ok ? 'ok' : 'err'}">토큰 있음 HTTP ${withToken.status}</span>
+      <span class="badge ${withoutToken.ok ? 'warn' : 'ok'}">토큰 없음 HTTP ${withoutToken.status}</span>
+      <span class="badge">${fmtMs(withToken.ms + withoutToken.ms)}</span>
+    </div>
+    <div class="codebox"><pre>토큰 있음: ${escapeHtml(withToken.ok ? '통과' : errorDetail(withToken))}
+토큰 없음: ${escapeHtml(withoutToken.ok ? '통과 (라우트 sessionRequired 꺼짐 — 켜면 401)' : errorDetail(withoutToken))}
+만료: ${escapeHtml(state.sessionExpiresAt || '-')}</pre></div>`);
+  return withToken;
+}
+
+async function doEcho() {
+  const result = await api({
+    label: '에코', method: 'POST', path: gwPath('/echo'),
+    body: { message: $('echoMsg').value, TEMP1: $('echoTemp1').value, TEMP2: $('echoTemp2').value, sentAt: new Date().toISOString() },
+  });
+  const echoed = result.data?.body?.message === $('echoMsg').value;
+  showResult('echoResult', result, result.ok ? `<span class="badge ${echoed ? 'ok' : 'warn'}">${echoed ? '메시지 일치' : '메시지 불일치'}</span>` : '');
+  return result;
+}
+
+/* CRUD */
+function crudFormBody() {
+  return {
+    name: $('crudName').value.trim(),
+    description: $('crudDesc').value.trim(),
+    category: $('crudCategory').value.trim() || 'general',
+    price: Math.max(0, Number($('crudPrice').value) || 0),
+    stock: Math.max(0, Math.trunc(Number($('crudStock').value) || 0)),
+  };
+}
+function selectItem(item, fillForm = true) {
+  state.selectedItem = item;
+  if (item && fillForm) {
+    $('crudName').value = item.name; $('crudDesc').value = item.description || '';
+    $('crudCategory').value = item.category; $('crudPrice').value = item.price; $('crudStock').value = item.stock;
+    $('svcIdx').value = item.id;
+  }
+  renderItemList(); renderState();
+}
+function renderItemList() {
+  const box = $('crudList');
+  if (!state.items.length) {
+    box.innerHTML = '<div class="empty">조회 결과가 없습니다. 조회 버튼을 눌러 목록을 불러오십시오.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="list">${state.items.map((item) => `
+    <button type="button" class="list-item ${state.selectedItem?.id === item.id ? 'selected' : ''}" data-item="${escapeHtml(item.id)}">
+      <span class="main">
+        <span class="title" style="display:block">${escapeHtml(item.name)}</span>
+        <span class="meta" style="display:block">${escapeHtml(item.category)} · ${Number(item.price).toLocaleString('ko-KR')}원 · 재고 ${item.stock}</span>
+      </span>
+      <span class="badge ${state.selectedItem?.id === item.id ? 'accent' : ''}">${state.selectedItem?.id === item.id ? '선택됨' : '선택'}</span>
+    </button>`).join('')}</div>`;
+  box.querySelectorAll('[data-item]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const item = state.items.find((i) => i.id === el.dataset.item);
+      if (item) { selectItem(item); toast(`'${item.name}' 항목을 선택했습니다.`); }
+    });
+  });
+}
+async function doCrudList() {
+  const result = await api({
+    label: '아이템 조회', path: gwPath('/items'),
+    query: { q: $('crudQ').value.trim(), page: 1, pageSize: 20, sort: 'createdAt', order: 'desc' },
+  });
+  if (result.ok && Array.isArray(result.data?.items)) {
+    state.items = result.data.items;
+    if (state.selectedItem && !state.items.some((i) => i.id === state.selectedItem.id)) state.selectedItem = null;
+    renderItemList(); renderState();
+  }
+  showResult('crudResult', result, result.ok ? `<span class="badge info">총 ${result.data?.total ?? state.items.length}건</span>` : '');
+  return result;
+}
+async function doCrudCreate(bodyOverride) {
+  const result = await api({ label: '아이템 등록', method: 'POST', path: gwPath('/items'), body: bodyOverride || crudFormBody() });
+  if (result.ok && result.data?.id) {
+    state.items = [result.data, ...state.items.filter((i) => i.id !== result.data.id)];
+    selectItem(result.data);
+    toast('아이템을 등록했습니다.');
+  }
+  showResult('crudResult', result);
+  return result;
+}
+function needSelectedItem() {
+  if (state.selectedItem) return true;
+  showMessage('crudResult', '<div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>먼저 조회하거나 등록해서 항목을 선택하십시오.</div></div>');
+  return false;
+}
+async function doCrudGet() {
+  if (!needSelectedItem()) return null;
+  const result = await api({ label: '아이템 단건 조회', path: gwPath(`/items/${encodeURIComponent(state.selectedItem.id)}`) });
+  if (result.ok) selectItem(result.data);
+  showResult('crudResult', result);
+  return result;
+}
+async function doCrudUpdate(bodyOverride) {
+  if (!needSelectedItem()) return null;
+  const result = await api({
+    label: '아이템 수정', method: 'PUT',
+    path: gwPath(`/items/${encodeURIComponent(state.selectedItem.id)}`),
+    body: bodyOverride || crudFormBody(),
+  });
+  if (result.ok) {
+    state.items = state.items.map((i) => (i.id === result.data.id ? result.data : i));
+    selectItem(result.data);
+    toast('아이템을 수정했습니다.');
+  }
+  showResult('crudResult', result);
+  return result;
+}
+async function doCrudDelete() {
+  if (!needSelectedItem()) return null;
+  const target = state.selectedItem;
+  const result = await api({
+    label: '아이템 삭제', method: 'DELETE',
+    path: gwPath(`/items/${encodeURIComponent(target.id)}`),
+  });
+  if (result.ok) {
+    state.items = state.items.filter((i) => i.id !== target.id);
+    state.selectedItem = null;
+    renderItemList(); renderState();
+    toast('아이템을 삭제했습니다.');
+  }
+  showResult('crudResult', result);
+  return result;
+}
+
+/* 파일 */
+function makeSampleFile() {
+  const lines = [
+    'SUNSET GATEWAY HTML 클라이언트 테스트 샘플 파일',
+    `생성 시각: ${new Date().toISOString()}`,
+    `게이트웨이: ${cfg().base} / 라우트: ${cfg().slug}`,
+    '',
+    ...Array.from({ length: 40 }, (_, i) => `${String(i + 1).padStart(2, '0')} · 업로드 진행률과 다운로드 무결성을 확인하는 줄입니다.`),
+  ];
+  state.sampleFile = new File([lines.join('\n')], `sunset-html-sample-${Date.now()}.txt`, { type: 'text/plain' });
+  toast(`샘플 파일을 만들었습니다. (${fmtBytes(state.sampleFile.size)}) 업로드를 누르십시오.`);
+  showMessage('fileResult', `<div class="notice info"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>
+    <div><b>${escapeHtml(state.sampleFile.name)}</b> · ${fmtBytes(state.sampleFile.size)} 준비 완료. 파일 선택 없이 바로 업로드할 수 있습니다.</div></div>`);
+  return state.sampleFile;
+}
+function uploadWithProgress(file) {
+  return new Promise((resolve) => {
+    const { base, appId, apiKey } = cfg();
+    const url = `${base}${gwPath('/files')}`;
+    const traceId = newTraceId();
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('source', 'html-single-file');
+    const xhr = new XMLHttpRequest();
+    const started = performance.now();
+    const bar = $('uploadProgress'); const fill = bar.querySelector('i'); const label = $('uploadProgressText');
+    bar.classList.add('show'); label.style.display = 'block';
+    fill.style.width = '0%';
+    label.textContent = `업로드 준비 중… ${file.name} (${fmtBytes(file.size)})`;
+    xhr.open('POST', url);
+    xhr.setRequestHeader('x-api-key', apiKey);
+    xhr.setRequestHeader('x-client-app', appId || 'html-client');
+    xhr.setRequestHeader('x-client-os', 'web');
+    xhr.setRequestHeader('x-request-id', traceId);
+    if (state.sessionToken) xhr.setRequestHeader('x-session-token', state.sessionToken);
+    xhr.upload.addEventListener('progress', (event) => {
+      if (!event.lengthComputable) return;
+      const pct = Math.round((event.loaded / event.total) * 100);
+      fill.style.width = `${pct}%`;
+      label.textContent = `업로드 중… ${pct}% (${fmtBytes(event.loaded)} / ${fmtBytes(event.total)})`;
+    });
+    xhr.addEventListener('load', () => {
+      const ms = performance.now() - started;
+      fill.style.width = '100%';
+      label.textContent = `업로드 완료 · HTTP ${xhr.status} · ${fmtMs(ms)}`;
+      const data = safeJson(xhr.responseText);
+      const result = {
+        ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, ms, traceId,
+        reqBytes: file.size, resBytes: enc.encode(xhr.responseText).length, data, text: xhr.responseText,
+      };
+      recordHistory({
+        id: ++historySeq, label: '파일 업로드', method: 'POST', path: gwPath('/files'),
+        status: result.status, ok: result.ok, ms, traceId, reqBytes: result.reqBytes, resBytes: result.resBytes,
+        reqRaw: `POST ${url}\nx-api-key: ${maskSecret(apiKey)}\nx-client-app: ${appId}\nx-request-id: ${traceId}\ncontent-type: multipart/form-data; boundary=<브라우저 생성>\n\nfile: ${file.name} (${fmtBytes(file.size)}, ${file.type || '형식 미상'})\nsource: html-single-file`,
+        resRaw: `HTTP ${xhr.status}\n${xhr.getAllResponseHeaders() || '(읽을 수 있는 응답 헤더 없음 — CORS 노출 제한)'}\n${pretty(maskDeep(data ?? xhr.responseText))}`,
+      });
+      resolve(result);
+    });
+    xhr.addEventListener('error', () => {
+      const ms = performance.now() - started;
+      label.textContent = '업로드 실패 — 네트워크/CORS 오류';
+      const result = {
+        ok: false, status: 0, ms, traceId, reqBytes: file.size, resBytes: 0, data: null, text: '',
+        networkError: 'XMLHttpRequest 오류 — CORS 차단이거나 게이트웨이가 꺼져 있을 수 있습니다. 왼쪽 CORS 안내를 확인하십시오.',
+      };
+      recordHistory({
+        id: ++historySeq, label: '파일 업로드', method: 'POST', path: gwPath('/files'),
+        status: 0, ok: false, ms, traceId, reqBytes: file.size, resBytes: 0,
+        reqRaw: `POST ${url}\n\nfile: ${file.name} (${fmtBytes(file.size)})`,
+        resRaw: `(응답 없음)\n${result.networkError}`,
+      });
+      setConn('bad', '연결 실패');
+      resolve(result);
+    });
+    xhr.send(form);
+  });
+}
+async function doFileUpload(fileOverride) {
+  const file = fileOverride || $('fileInput').files?.[0] || state.sampleFile;
+  if (!file) {
+    showMessage('fileResult', '<div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>파일을 선택하거나 <b>샘플 파일 만들기</b>를 먼저 누르십시오.</div></div>');
+    return null;
+  }
+  const result = await uploadWithProgress(file);
+  const uploaded = result.data?.file;
+  if (result.ok && uploaded) {
+    state.files = [uploaded, ...state.files.filter((f) => f.id !== uploaded.id)];
+    selectFile(uploaded);
+    toast('파일을 업로드했습니다.');
+  }
+  showResult('fileResult', result);
+  return result;
+}
+function selectFile(file) {
+  state.selectedFile = file;
+  renderFileList(); renderState();
+}
+function renderFileList() {
+  const box = $('fileList');
+  if (!state.files.length) {
+    box.innerHTML = '<div class="empty">파일 목록이 비어 있습니다. 업로드하거나 목록 조회를 실행하십시오.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="list">${state.files.map((file) => `
+    <button type="button" class="list-item ${state.selectedFile?.id === file.id ? 'selected' : ''}" data-file="${escapeHtml(file.id)}">
+      <span class="main">
+        <span class="title" style="display:block">${escapeHtml(file.originalName)}</span>
+        <span class="meta" style="display:block">${fmtBytes(file.size)} · ${escapeHtml(file.mimeType || '')} · ${escapeHtml(file.uploadedAt || '')}</span>
+      </span>
+      <span class="badge ${state.selectedFile?.id === file.id ? 'accent' : ''}">${state.selectedFile?.id === file.id ? '선택됨' : '선택'}</span>
+    </button>`).join('')}</div>`;
+  box.querySelectorAll('[data-file]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const file = state.files.find((f) => f.id === el.dataset.file);
+      if (file) { selectFile(file); toast(`'${file.originalName}' 파일을 선택했습니다.`); }
+    });
+  });
+}
+async function doFileList() {
+  const result = await api({ label: '파일 목록 조회', path: gwPath('/files'), query: { page: 1, pageSize: 20 } });
+  if (result.ok && Array.isArray(result.data?.items)) {
+    state.files = result.data.items;
+    if (state.selectedFile && !state.files.some((f) => f.id === state.selectedFile.id)) state.selectedFile = null;
+    renderFileList(); renderState();
+  }
+  showResult('fileResult', result, result.ok ? `<span class="badge info">총 ${result.data?.total ?? state.files.length}건</span>` : '');
+  return result;
+}
+async function doFileDownload({ save = true } = {}) {
+  if (!state.selectedFile) {
+    showMessage('fileResult', '<div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>먼저 업로드하거나 목록에서 파일을 선택하십시오.</div></div>');
+    return null;
+  }
+  const meta = state.selectedFile;
+  const result = await api({
+    label: '파일 다운로드', path: gwPath(`/files/${encodeURIComponent(meta.id)}/download`),
+  });
+  const sizeMatches = result.ok && result.resBytes === meta.size;
+  if (result.ok && save) {
+    const blob = new Blob([result.bytes], { type: meta.mimeType || 'application/octet-stream' });
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl; anchor.download = meta.originalName;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+    toast('다운로드를 시작했습니다.');
+  }
+  showMessage('fileResult', `
+    <div class="stat-row">${statusBadgeHtml(result.status, result.ok)}<span class="badge">${fmtMs(result.ms)}</span>
+    <span class="badge">받은 크기 ${fmtBytes(result.resBytes)}</span>
+    <span class="badge ${sizeMatches ? 'ok' : 'warn'}">${sizeMatches ? '원본 크기와 일치' : `원본 ${fmtBytes(meta.size)}`}</span>
+    <span class="badge info mono">추적 ${escapeHtml(result.traceId)}</span></div>
+    <div class="codebox"><pre>${escapeHtml(result.networkError || `${meta.originalName}\n${fmtBytes(result.resBytes)} 수신${save && result.ok ? ' · 브라우저 다운로드로 저장' : ' · 검증만 수행(저장 안 함)'}`)}</pre></div>`);
+  return result;
+}
+async function doFileDelete() {
+  if (!state.selectedFile) return null;
+  const target = state.selectedFile;
+  const result = await api({ label: '파일 삭제', method: 'DELETE', path: gwPath(`/files/${encodeURIComponent(target.id)}`) });
+  if (result.ok) {
+    state.files = state.files.filter((f) => f.id !== target.id);
+    state.selectedFile = null;
+    renderFileList(); renderState();
+  }
+  return result;
+}
+
+/* 암호화 비교 */
+function encPayload() {
+  return {
+    name: $('encName').value, secret: $('encSecret').value, memo: $('encMemo').value,
+    TEMP1: 'TEMP1', TEMP2: 'TEMP2',
+  };
+}
+async function runEncMode(mode, payload) {
+  const labels = { off: '암호화 끄기', v2: '암호화 v2 전체', field: '필드 암호화' };
+  const result = await api({
+    label: labels[mode], method: 'POST', path: gwPath('/echo'),
+    body: payload, encryptMode: mode, fieldPaths: ['secret'],
+  });
+  const echoedSecret = result.data?.body?.secret;
+  return { mode, result, verified: result.ok && echoedSecret === payload.secret };
+}
+async function doEncCompare() {
+  const payload = encPayload();
+  const rows = [];
+  for (const mode of ['off', 'v2', 'field']) rows.push(await runEncMode(mode, payload));
+  const plain = rows[0].result;
+  const names = { off: '끄기 (평문)', v2: 'v2 전체', field: '필드만 (secret)' };
+  $('encCompare').innerHTML = `
+    <table class="cmp" aria-label="암호화 방식 비교">
+      <thead><tr><th>방식</th><th>상태</th><th>요청</th><th>응답</th><th>시간</th><th>검증</th></tr></thead>
+      <tbody>${rows.map(({ mode, result, verified }) => `
+        <tr>
+          <td><b>${names[mode]}</b></td>
+          <td>${result.status || '오류'}</td>
+          <td>${fmtBytes(result.reqBytes)}${mode !== 'off' && plain.reqBytes ? `<br><span class="muted tiny">${result.reqBytes - plain.reqBytes >= 0 ? '+' : ''}${result.reqBytes - plain.reqBytes} B</span>` : ''}</td>
+          <td>${fmtBytes(result.resBytes)}</td>
+          <td>${fmtMs(result.ms)}</td>
+          <td>${verified ? '<span class="badge ok">일치</span>' : '<span class="badge err">실패</span>'}</td>
+        </tr>`).join('')}</tbody>
+    </table>
+    <p class="tiny muted" style="margin:8px 0 0">v2 요청은 평문 대비 프레임 29바이트(버전 1 + nonce 12 + 태그 16)가 더해지고,
+    본문이 1KB 이상이면 gzip 후 암호화해 오히려 작아질 수 있습니다. 응답도 v2로 암호화돼 돌아와 이 페이지가 복호화했습니다.
+    필드 방식은 secret만 가리고 나머지는 평문 JSON입니다. 각 호출 원문은 요청 기록에서 확인할 수 있습니다.</p>`;
+  const last = rows[rows.length - 1].result;
+  showResult('encResult', last, rows.every((r) => r.verified)
+    ? '<span class="badge ok">세 방식 모두 secret 일치</span>' : '<span class="badge err">일부 실패 — 원문 확인</span>');
+  return rows;
+}
+
+/* SSE */
+async function runSse({ maxEvents = Infinity, timeoutMs = 0, render = true } = {}) {
+  const { base, appId, apiKey } = cfg();
+  const url = `${base}${gwPath('/events')}`;
+  const traceId = newTraceId();
+  const controller = new AbortController();
+  state.sseAbort = controller;
+  state.sseCount = 0;
+  const events = [];
+  const started = performance.now();
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  setBadge($('sseBadge'), '수신 중…', 'warn');
+  $('btnSseStart').disabled = true; $('btnSseStop').disabled = false;
+  const draw = (note) => {
+    if (!render) return;
+    showMessage('sseResult', `
+      <div class="stat-row"><span class="badge info">${events.length}개 이벤트 수신</span>
+      <span class="badge">${fmtMs(performance.now() - started)}</span>
+      <span class="badge info mono">추적 ${escapeHtml(traceId)}</span>${note || ''}</div>
+      <div class="codebox sse-log"><pre>${escapeHtml(events.map((e) => `event: ${e.event}\ndata: ${e.data}`).join('\n\n') || '첫 이벤트를 기다리는 중…')}</pre></div>`);
+  };
+  draw();
+  let status = 0; let networkError = null;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        'x-api-key': apiKey, 'x-client-app': appId || 'html-client', 'x-client-os': 'web',
+        'x-request-id': traceId, accept: 'text/event-stream',
+        ...(state.sessionToken ? { 'x-session-token': state.sessionToken } : {}),
+      },
+      signal: controller.signal,
+    });
+    status = response.status;
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, index); buffer = buffer.slice(index + 2);
+        let event = 'message'; const dataLines = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length) {
+          events.push({ event, data: dataLines.join('\n') });
+          state.sseCount = events.length;
+          draw();
+          if (events.length >= maxEvents) { controller.abort(); break; }
+        }
+      }
+      if (events.length >= maxEvents) break;
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') networkError = `${error.name}: ${error.message}`;
+  } finally {
+    if (timer) clearTimeout(timer);
+    state.sseAbort = null;
+    $('btnSseStart').disabled = false; $('btnSseStop').disabled = true;
+    const ok = events.length > 0 && !networkError;
+    setBadge($('sseBadge'), ok ? `${events.length}개 수신 후 중지` : '수신 실패', ok ? 'ok' : 'err');
+    draw(networkError ? `<span class="badge err">${escapeHtml(networkError)}</span>` : '<span class="badge ok">정상 종료</span>');
+    recordHistory({
+      id: ++historySeq, label: 'SSE 수신', method: 'GET', path: gwPath('/events'),
+      status: status || (networkError ? 0 : 200), ok, ms: performance.now() - started, traceId,
+      reqBytes: 0, resBytes: enc.encode(events.map((e) => e.data).join('')).length,
+      reqRaw: `GET ${url}\nx-api-key: ${maskSecret(apiKey)}\naccept: text/event-stream\nx-request-id: ${traceId}`,
+      resRaw: `HTTP ${status || '-'}\ncontent-type: text/event-stream\n\n${events.map((e) => `event: ${e.event}\ndata: ${e.data}`).join('\n\n') || networkError || '(이벤트 없음)'}`,
+    });
+  }
+  return {
+    ok: events.length > 0 && !networkError, status: status || (networkError ? 0 : 200),
+    ms: performance.now() - started, traceId, events, networkError,
+    reqBytes: 0, resBytes: enc.encode(events.map((e) => e.data).join('')).length,
+  };
+}
+
+/* 오류 케이스 */
+const ERROR_CASES = {
+  badKey: {
+    title: '잘못된 API 키', expect: 401,
+    run: () => api({ label: '오류: 잘못된 API 키', path: gwPath('/items'), apiKeyOverride: 'sg_wrong_key_for_test', useSession: false }),
+  },
+  noRoute: {
+    title: '없는 라우트', expect: 404,
+    run: () => api({ label: '오류: 없는 라우트', path: '/gw/no-such-route/items', useSession: false }),
+  },
+  validation: {
+    title: '빈 이름 등록', expect: 400,
+    run: () => api({
+      label: '오류: 빈 이름 등록', method: 'POST', path: gwPath('/items'),
+      body: { name: '', description: '검증 오류 케이스', category: '테스트', price: 0, stock: 0 },
+    }),
+  },
+  badLogin: {
+    title: '틀린 비밀번호', expect: 401,
+    run: () => api({
+      label: '오류: 틀린 비밀번호', method: 'POST', path: gwPath('/auth/login'), useSession: false,
+      body: { username: $('loginUser').value.trim() || 'demo', password: 'wrong-password-for-test' },
+    }),
+  },
+};
+async function doErrorCase(key) {
+  const testCase = ERROR_CASES[key];
+  const result = await testCase.run();
+  const passed = result.status === testCase.expect;
+  showResult('errResult', result,
+    `<span class="badge ${passed ? 'ok' : 'warn'}">${passed ? `기대한 ${testCase.expect} 거부 확인` : `기대 ${testCase.expect} · 실제 ${result.status || '네트워크 오류'}`}</span>`);
+  return { ...result, ok: passed, expected: testCase.expect };
+}
+
+/* 서비스 타입 전송 (원본 느낌) */
+async function doServiceSend() {
+  const type = $('svcType').value;
+  const mode = state.svcEncMode;
+  const idx = $('svcIdx').value.trim();
+  const itemBody = {
+    name: $('svcTemp1').value.trim(), category: $('svcTemp2').value.trim() || 'general',
+    description: $('svcTemp3').value.trim(), price: 1000, stock: 1,
+  };
+  let result;
+  if (type === 'login') result = await doLogin();
+  else if (type === 'logout') result = await doLogout();
+  else if (type === 'select') result = await doCrudList();
+  else if (type === 'insert') {
+    result = await api({
+      label: '서비스 등록', method: 'POST', path: gwPath('/items'), body: itemBody,
+      encryptMode: mode, fieldPaths: ['description'],
+    });
+    if (result.ok && result.data?.id) {
+      state.items = [result.data, ...state.items.filter((i) => i.id !== result.data.id)];
+      selectItem(result.data);
+    }
+  } else if (type === 'update' || type === 'delete') {
+    if (!idx) {
+      showMessage('svcResult', '<div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>IDX가 비어 있습니다. 먼저 조회·등록으로 항목을 선택하십시오.</div></div>');
+      return null;
+    }
+    result = type === 'update'
+      ? await api({
+          label: '서비스 수정', method: 'PUT', path: gwPath(`/items/${encodeURIComponent(idx)}`),
+          body: itemBody, encryptMode: mode, fieldPaths: ['description'],
+        })
+      : await api({ label: '서비스 삭제', method: 'DELETE', path: gwPath(`/items/${encodeURIComponent(idx)}`) });
+    if (result.ok && type === 'update') {
+      state.items = state.items.map((i) => (i.id === result.data.id ? result.data : i));
+      selectItem(result.data);
+    }
+    if (result.ok && type === 'delete') {
+      state.items = state.items.filter((i) => i.id !== idx);
+      if (state.selectedItem?.id === idx) state.selectedItem = null;
+      $('svcIdx').value = '';
+      renderItemList(); renderState();
+    }
+  } else {
+    result = await api({
+      label: '서비스 에코', method: 'POST', path: gwPath('/echo'),
+      body: { IDX: idx, TEMP1: $('svcTemp1').value, TEMP2: $('svcTemp2').value, TEMP3: $('svcTemp3').value, user_defined_value: '123' },
+      encryptMode: mode, fieldPaths: ['TEMP3'],
+    });
+  }
+  if (result) {
+    showResult('svcResult', result,
+      `<span class="badge accent">암호화: ${{ off: '끄기', v2: 'v2 전체', field: '필드만' }[mode]}</span>`);
+  }
+  return result;
+}
+</script>
+
+<script>
+'use strict';
+/* ---------- 전체 시나리오 원클릭 ---------- */
+function stepRow(index, name) {
+  return `<div class="step" id="step-${index}">
+    <span class="dot">${index + 1}</span>
+    <span style="min-width:0"><span class="name" style="display:block">${escapeHtml(name)}</span>
+    <span class="detail" style="display:block">대기 중</span></span>
+    <span class="meta">-</span>
+  </div>`;
+}
+function updateStep(index, { stateName, detail, status, ms, traceId }) {
+  const row = $(`step-${index}`);
+  if (!row) return;
+  row.className = `step ${stateName || ''}`;
+  row.querySelector('.dot').innerHTML = stateName === 'ok'
+    ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
+    : stateName === 'err'
+      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+      : String(index + 1);
+  row.querySelector('.detail').textContent = detail || '';
+  row.querySelector('.meta').innerHTML = status === undefined ? '-'
+    : `<b>${status === 0 ? '오류' : `HTTP ${status}`}</b><br>${fmtMs(ms || 0)}<br><span class="mono">${escapeHtml(traceId || '-')}</span>`;
+}
+async function runAll() {
+  if (state.runningAll) return;
+  state.runningAll = true;
+  const started = performance.now();
+  let createdItemId = null; let uploadedFileId = null;
+  const steps = [
+    ['연결 확인 (health · ready)', async () => {
+      const r = await doConnect();
+      return { ...r, detail: `health ${r.health.status} · ready ${r.ready.status}` };
+    }],
+    ['세션 발급', async () => {
+      const r = await doSession();
+      return { ...r, detail: r.ok ? `만료 ${state.sessionExpiresAt}` : errorDetail(r) };
+    }],
+    ['로그인', async () => {
+      const r = await doLogin();
+      return { ...r, detail: r.ok ? `${state.authUser.displayName} (${state.authUser.username})` : errorDetail(r) };
+    }],
+    ['내 정보 체크', async () => {
+      const r = await doMe();
+      return { ...r, detail: r.ok ? `사용자 ${r.data?.user?.username}` : errorDetail(r) };
+    }],
+    ['에코', async () => {
+      const r = await doEcho();
+      return { ...r, detail: r.ok ? `메시지 "${r.data?.body?.message}" 왕복` : errorDetail(r) };
+    }],
+    ['아이템 등록', async () => {
+      const r = await doCrudCreate({
+        name: `전체 시나리오 항목 ${new Date().toLocaleTimeString('ko-KR')}`,
+        description: '원클릭 전체 시나리오에서 등록한 항목입니다.', category: '테스트', price: 5000, stock: 3,
+      });
+      createdItemId = r.data?.id || null;
+      return { ...r, detail: r.ok ? `ID ${createdItemId}` : errorDetail(r) };
+    }],
+    ['아이템 조회 (목록)', async () => {
+      $('crudQ').value = '';
+      const r = await doCrudList();
+      return { ...r, detail: r.ok ? `총 ${r.data?.total}건` : errorDetail(r) };
+    }],
+    ['아이템 단건 조회', async () => {
+      if (createdItemId) {
+        const found = state.items.find((i) => i.id === createdItemId);
+        if (found) selectItem(found);
+      }
+      const r = await doCrudGet();
+      return r ? { ...r, detail: r.ok ? r.data.name : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '선택 항목 없음' };
+    }],
+    ['아이템 수정', async () => {
+      const r = await doCrudUpdate({
+        name: state.selectedItem?.name || '전체 시나리오 항목',
+        description: '전체 시나리오에서 수정했습니다.', category: '테스트', price: 6500, stock: 9,
+      });
+      return r ? { ...r, detail: r.ok ? `가격 ${r.data.price} · 재고 ${r.data.stock}` : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '선택 항목 없음' };
+    }],
+    ['파일 업로드 (샘플 생성)', async () => {
+      const file = makeSampleFile();
+      const r = await doFileUpload(file);
+      uploadedFileId = r?.data?.file?.id || null;
+      return r ? { ...r, detail: r.ok ? `${r.data.file.originalName} · ${fmtBytes(r.data.file.size)}` : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '업로드 실패' };
+    }],
+    ['파일 다운로드 검증', async () => {
+      const r = await doFileDownload({ save: false });
+      return r ? { ...r, detail: r.ok ? `${fmtBytes(r.resBytes)} 수신 · 원본과 ${r.resBytes === state.selectedFile?.size ? '일치' : '크기 다름'}` : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '선택 파일 없음' };
+    }],
+    ['암호화 끄기 (평문 에코)', async () => {
+      const { result, verified } = await runEncMode('off', encPayload());
+      return { ...result, ok: verified, detail: `요청 ${fmtBytes(result.reqBytes)} · secret ${verified ? '일치' : '불일치'}` };
+    }],
+    ['암호화 v2 전체 (응답 복호화)', async () => {
+      const { result, verified } = await runEncMode('v2', encPayload());
+      return { ...result, ok: verified, detail: `요청 ${fmtBytes(result.reqBytes)} · 응답 ${fmtBytes(result.resBytes)} · secret ${verified ? '일치' : '불일치'}` };
+    }],
+    ['필드 암호화 (secret만)', async () => {
+      const { result, verified } = await runEncMode('field', encPayload());
+      return { ...result, ok: verified, detail: `요청 ${fmtBytes(result.reqBytes)} · secret ${verified ? '일치' : '불일치'}` };
+    }],
+    ['SSE 수신 (3개 이벤트)', async () => {
+      const r = await runSse({ maxEvents: 3, timeoutMs: 8000 });
+      return { ...r, ok: r.events.length >= 3, detail: `${r.events.length}개 이벤트 수신` };
+    }],
+    ['오류: 잘못된 API 키 (401 기대)', async () => {
+      const r = await doErrorCase('badKey');
+      return { ...r, detail: `기대 401 · 실제 ${r.status || '네트워크 오류'}` };
+    }],
+    ['오류: 없는 라우트 (404 기대)', async () => {
+      const r = await doErrorCase('noRoute');
+      return { ...r, detail: `기대 404 · 실제 ${r.status || '네트워크 오류'}` };
+    }],
+    ['아이템 삭제 (정리)', async () => {
+      if (createdItemId) {
+        const found = state.items.find((i) => i.id === createdItemId);
+        if (found) selectItem(found);
+      }
+      const r = await doCrudDelete();
+      return r ? { ...r, detail: r.ok ? '등록한 항목 삭제 완료' : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '선택 항목 없음' };
+    }],
+    ['파일 삭제 (정리)', async () => {
+      if (uploadedFileId) {
+        const found = state.files.find((f) => f.id === uploadedFileId);
+        if (found) selectFile(found);
+      }
+      const r = await doFileDelete();
+      return r ? { ...r, detail: r.ok ? '업로드한 파일 삭제 완료' : errorDetail(r) }
+        : { ok: false, status: 0, ms: 0, traceId: '-', detail: '선택 파일 없음' };
+    }],
+    ['로그아웃', async () => {
+      const r = await doLogout();
+      return { ...r, detail: r.ok ? '토큰 폐기 완료' : errorDetail(r) };
+    }],
+  ];
+
+  $('allSteps').innerHTML = `<div class="step-list">${steps.map(([name], i) => stepRow(i, name)).join('')}</div>`;
+  $('allResult').className = 'result';
+  setBadge($('allBadge'), '실행 중…', 'warn');
+  $('btnRunAll').disabled = true; $('btnRunAllTop').disabled = true;
+  document.querySelector('#allTitle')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  let passed = 0;
+  for (let i = 0; i < steps.length; i += 1) {
+    const [name, run] = steps[i];
+    updateStep(i, { stateName: 'running', detail: '실행 중…' });
+    let outcome;
+    try { outcome = await run(); }
+    catch (error) { outcome = { ok: false, status: 0, ms: 0, traceId: '-', detail: error.message }; }
+    if (outcome.ok) passed += 1;
+    updateStep(i, {
+      stateName: outcome.ok ? 'ok' : 'err',
+      detail: outcome.detail || (outcome.ok ? '성공' : '실패'),
+      status: outcome.status, ms: outcome.ms, traceId: outcome.traceId,
+    });
+    setBadge($('allBadge'), `${passed}/${i + 1} 성공`, outcome.ok ? 'info' : 'warn');
+  }
+  const totalMs = performance.now() - started;
+  const allOk = passed === steps.length;
+  setBadge($('allBadge'), `${passed}/${steps.length} 성공 · ${fmtMs(totalMs)}`, allOk ? 'ok' : 'err');
+  showMessage('allResult', allOk
+    ? `<div class="notice good"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+       <div><b>전체 ${steps.length}단계 모두 성공했습니다.</b> 총 ${fmtMs(totalMs)}. 각 단계의 상태 코드·시간·추적 ID는 위 목록과 요청 기록에서 확인할 수 있습니다.</div></div>`
+    : `<div class="notice bad"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+       <div><b>${steps.length}단계 중 ${passed}단계 성공했습니다.</b> 실패 단계의 원문은 요청 기록에서 눌러 확인하십시오.
+       네트워크/CORS 오류가 많으면 왼쪽 CORS 안내대로 CORS_ORIGINS를 허용하거나 3201 프록시(같은 오리진)로 실행하십시오.
+       수정(PUT)·삭제(DELETE)는 다른 오리진에서 프리플라이트로 막힐 수 있습니다.</div></div>`);
+  $('btnRunAll').disabled = false; $('btnRunAllTop').disabled = false;
+  state.runningAll = false;
+  renderState();
+  return { passed, total: steps.length, totalMs };
+}
+
+/* ---------- 연결 ---------- */
+function bind() {
+  for (const id of ['cfgBase', 'cfgSlug', 'cfgAppId', 'cfgApiKey', 'cfgEncKey']) {
+    $(id).addEventListener('input', () => { refreshSettingsUi(); saveSettings(); });
+  }
+  $('btnPresetGateway').addEventListener('click', () => {
+    $('cfgBase').value = 'http://localhost:8280'; refreshSettingsUi(); saveSettings();
+    toast('게이트웨이 직접 주소(8280)로 설정했습니다.');
+  });
+  $('btnPresetProxy').addEventListener('click', () => {
+    $('cfgBase').value = 'http://localhost:3201'; refreshSettingsUi(); saveSettings();
+    toast('테스트 앱 프록시 주소(3201)로 설정했습니다. 같은 오리진일 때 CORS 없이 동작합니다.');
+  });
+  $('btnResetDemo').addEventListener('click', () => { applyDemoDefaults(); toast('로컬 데모 기본값으로 복원했습니다.'); });
+  $('btnClearSaved').addEventListener('click', () => {
+    try { localStorage.removeItem(SETTINGS_KEY); } catch { /* 무시 */ }
+    applyDemoDefaults();
+    toast('저장된 설정을 지우고 데모 기본값으로 되돌렸습니다.');
+  });
+
+  $('svcEncSeg').querySelectorAll('button').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.svcEncMode = button.dataset.mode;
+      $('svcEncSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === button));
+    });
+  });
+  $('btnSvcSend').addEventListener('click', (e) => withBusy(e.currentTarget, doServiceSend));
+  $('btnConnect').addEventListener('click', (e) => withBusy(e.currentTarget, doConnect));
+  $('btnLogin').addEventListener('click', (e) => withBusy(e.currentTarget, doLogin));
+  $('btnMe').addEventListener('click', (e) => withBusy(e.currentTarget, doMe));
+  $('btnLogout').addEventListener('click', (e) => withBusy(e.currentTarget, doLogout));
+  $('btnSession').addEventListener('click', (e) => withBusy(e.currentTarget, doSession));
+  $('btnSessionCheck').addEventListener('click', (e) => withBusy(e.currentTarget, doSessionCheck));
+  $('btnSessionClear').addEventListener('click', () => {
+    state.sessionToken = null; state.sessionExpiresAt = null; renderState();
+    showMessage('authResult', '<div class="notice info"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></svg><div>보관 중인 세션 토큰을 버렸습니다. 다음 호출부터 세션 헤더가 붙지 않습니다.</div></div>');
+  });
+  $('btnEcho').addEventListener('click', (e) => withBusy(e.currentTarget, doEcho));
+  $('btnCrudList').addEventListener('click', (e) => withBusy(e.currentTarget, doCrudList));
+  $('crudQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') withBusy($('btnCrudList'), doCrudList); });
+  $('btnCrudCreate').addEventListener('click', (e) => withBusy(e.currentTarget, () => doCrudCreate()));
+  $('btnCrudGet').addEventListener('click', (e) => withBusy(e.currentTarget, doCrudGet));
+  $('btnCrudUpdate').addEventListener('click', (e) => withBusy(e.currentTarget, () => doCrudUpdate()));
+  $('btnCrudDelete').addEventListener('click', (e) => withBusy(e.currentTarget, doCrudDelete));
+  $('btnFileSample').addEventListener('click', makeSampleFile);
+  $('btnFileUpload').addEventListener('click', (e) => withBusy(e.currentTarget, () => doFileUpload()));
+  $('btnFileList').addEventListener('click', (e) => withBusy(e.currentTarget, doFileList));
+  $('btnFileDownload').addEventListener('click', (e) => withBusy(e.currentTarget, () => doFileDownload({ save: true })));
+  $('fileInput').addEventListener('change', () => {
+    const file = $('fileInput').files?.[0];
+    if (file) toast(`'${file.name}' (${fmtBytes(file.size)}) 선택됨. 업로드를 누르십시오.`);
+  });
+  $('btnEncCompare').addEventListener('click', (e) => withBusy(e.currentTarget, doEncCompare));
+  $('btnSseStart').addEventListener('click', () => { runSse({}); });
+  $('btnSseStop').addEventListener('click', () => state.sseAbort?.abort());
+  document.querySelectorAll('[data-error-case]').forEach((button) => {
+    button.addEventListener('click', (e) => withBusy(e.currentTarget, () => doErrorCase(button.dataset.errorCase)));
+  });
+  $('btnRunAll').addEventListener('click', runAll);
+  $('btnRunAllTop').addEventListener('click', runAll);
+
+  document.querySelectorAll('[data-raw]').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.rawMode = button.dataset.raw;
+      document.querySelectorAll('[data-raw]').forEach((b) => b.classList.toggle('active', b === button));
+      renderRaw();
+    });
+  });
+  $('btnCopyRaw').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('rawPre').textContent); toast('원문을 복사했습니다.'); }
+    catch { toast('복사에 실패했습니다. 원문을 직접 선택해 복사하십시오.'); }
+  });
+  $('btnClearHistory').addEventListener('click', () => {
+    state.history = []; state.selectedHistoryId = null;
+    renderHistory(); renderRaw();
+  });
+}
+
+function tickClock() {
+  const now = new Date();
+  $('phoneClock').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+loadSettings();
+bind();
+refreshSettingsUi();
+renderItemList();
+renderFileList();
+renderHistory();
+tickClock();
+setInterval(tickClock, 20000);
+/* 자동화 검증용 훅: 화면 동작과 같은 함수를 그대로 노출합니다. */
+window.__sunsetHtmlClient = { runAll, doConnect, doEncCompare, state, cfg };
+</script>
+</body>
+</html>

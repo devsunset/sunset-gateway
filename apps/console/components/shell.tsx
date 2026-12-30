@@ -2,20 +2,21 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, BarChart3, Bot, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Route, ScrollText, Settings, ShieldCheck, Sun, Sunset, Users, X } from "lucide-react";
+import { Activity, BarChart3, Bot, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Route, ScrollText, Settings, ShieldCheck, Smartphone, Sun, Sunset, Users, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { t } from "@/lib/i18n";
 import { post } from "@/lib/api";
 import { DeniedState, LoadingState, Logo, Modal, useToast } from "./ui";
 import type { Lang, Skin } from "@/lib/types";
 
-export const NAV: { href: string; key: string; perm?: string; icon: ReactNode; section?: string }[] = [
+export const NAV: { href: string; key: string; perm?: string; icon: ReactNode; section?: string; external?: boolean }[] = [
   { href: "/", key: "dashboard", perm: "dashboard:view", icon: <LayoutDashboard size={17} /> },
   { href: "/routes", key: "routes", perm: "routes:view", icon: <Route size={17} />, section: "gateway" },
   { href: "/clients", key: "clients", perm: "clients:view", icon: <KeyRound size={17} /> },
   { href: "/logs", key: "logs", perm: "logs:view", icon: <ScrollText size={17} /> },
   { href: "/monitoring", key: "monitoring", perm: "monitoring:view", icon: <BarChart3 size={17} /> },
   { href: "/playground", key: "playground", icon: <FlaskConical size={17} /> },
+  { href: process.env.NEXT_PUBLIC_CLIENT_TEST_URL || "http://localhost:3201", key: "clientTest", icon: <Smartphone size={17} />, external: true },
   { href: "/users", key: "users", perm: "users:view", icon: <Users size={17} />, section: "admin" },
   { href: "/roles", key: "roles", perm: "roles:view", icon: <ShieldCheck size={17} /> },
   { href: "/ai", key: "ai", perm: "ai:view", icon: <Bot size={17} /> },
@@ -77,7 +78,9 @@ export function Shell({ titleKey, perm, children }: { titleKey: string; perm?: s
             <span key={n.href} style={{ display: "contents" }}>
               {n.section === "gateway" && <div className="nav-section">{lang === "ko" ? "게이트웨이" : "Gateway"}</div>}
               {n.section === "admin" && <div className="nav-section">{lang === "ko" ? "관리" : "Admin"}</div>}
-              <Link href={n.href} className={pathname === n.href ? "active" : ""}>{n.icon}{t(lang, n.key)}</Link>
+              {n.external
+                ? <a href={n.href} target="_blank" rel="noreferrer">{n.icon}{t(lang, n.key)}</a>
+                : <Link href={n.href} className={pathname === n.href ? "active" : ""}>{n.icon}{t(lang, n.key)}</Link>}
             </span>
           ))}
         </nav>

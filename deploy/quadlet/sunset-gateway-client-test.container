@@ -1,0 +1,29 @@
+[Unit]
+Description=SUNSET GATEWAY 웹 클라이언트 테스트 앱
+After=sunset-gateway-network.service sunset-gateway-gateway.service
+Wants=sunset-gateway-gateway.service
+
+[Container]
+ContainerName=sunset-gateway-client-test
+Image=localhost/sunset-gateway/client-test:latest
+Network=sunset-gateway.network
+EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
+Environment=CLIENT_TEST_PORT=3201
+Environment=PORT=3201
+Environment=GATEWAY_INTERNAL_URL=http://sunset-gateway-gateway:8080
+PublishPort=3201:3201
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:3201/
+HealthInterval=15s
+HealthRetries=5
+
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+MemoryMax=512M
+CPUQuota=100%
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

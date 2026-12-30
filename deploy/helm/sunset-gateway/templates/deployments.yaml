@@ -115,6 +115,67 @@ spec:
               drop: ["ALL"]
 
 ---
+{{- if .Values.clientTest.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sunset-gateway.fullname" . }}-client-test
+  labels:
+    app.kubernetes.io/name: client-test
+    {{- include "sunset-gateway.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.client-test.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: client-test
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: client-test
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: sunset-gateway
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: client-test
+          image: "{{ .Values.client-test.image.repository }}{{ .Values.client-test.image.tag | default .Chart.AppVersion | printf ":%s" }}"
+          imagePullPolicy: {{ .Values.client-test.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.client-test.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.client-test.port | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "sunset-gateway.fullname" . }}-config
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 25
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.client-test.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+{{- end }}
+
+---
 {{- if .Values.sample.enabled }}
 apiVersion: apps/v1
 kind: Deployment

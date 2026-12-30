@@ -28,7 +28,7 @@ import org.json.JSONObject
  * SUNSET GATEWAY Android/Kotlin 클라이언트.
  *
  * 단일 파일로 복사해 쓰는 SDK입니다. OkHttp와 org.json(Android 기본 포함)만 사용합니다.
- * 모든 호출은 게이트웨이의 `/gw/:slug/*` 경로로 나갑니다.
+ * 모든 호출은 게이트웨이의 `/gw/{slug}/...` 경로로 나갑니다.
  * route는 관리자 콘솔에 등록한 라우트 슬러그, path는 업스트림 경로입니다.
  *
  * 본문 암호화 기본 형식은 경량 바이너리 프레이밍 v2입니다.

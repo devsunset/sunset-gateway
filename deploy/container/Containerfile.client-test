@@ -1,0 +1,43 @@
+# SUNSET GATEWAY - 웹 클라이언트 테스트 앱 (OCI 이미지, Podman/Buildah 빌드)
+# 빌드 컨텍스트는 저장소 루트입니다.
+#   podman build -f deploy/container/Containerfile.console -t sunset-gateway/console:latest .
+
+FROM node:26-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY apps/gateway/package.json apps/gateway/package.json
+COPY apps/console/package.json apps/console/package.json
+COPY apps/client-test/package.json apps/client-test/package.json
+COPY apps/sample-service/package.json apps/sample-service/package.json
+COPY sdk/typescript/package.json sdk/typescript/package.json
+RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; \
+    else npm install --no-audit --no-fund; fi
+
+FROM node:26-alpine AS builder
+WORKDIR /app
+# /gw 프록시 대상은 런타임 환경 변수로 바꿀 수 있어야 하므로
+# 빌드 시점 기본값만 넣고 실제 값은 compose/Kubernetes에서 주입합니다.
+ENV GATEWAY_INTERNAL_URL=http://gateway:8080 \
+    NEXT_PUBLIC_GATEWAY_URL=http://localhost:8280 \
+    NEXT_PUBLIC_CONSOLE_URL=http://localhost:3200
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run build -w @sunset/client-test
+
+FROM node:26-alpine AS runtime
+ENV NODE_ENV=production \
+    CLIENT_TEST_PORT=3201 \
+    PORT=3201 \
+    GATEWAY_INTERNAL_URL=http://gateway:8080
+WORKDIR /app
+RUN apk add --no-cache wget tini
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/apps/client-test ./apps/client-test
+COPY --from=builder --chown=node:node /app/sdk/typescript ./sdk/typescript
+USER node
+EXPOSE 3201
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
+  CMD wget -q -O /dev/null http://127.0.0.1:3201/ || exit 1
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["npm", "run", "start", "-w", "@sunset/client-test"]

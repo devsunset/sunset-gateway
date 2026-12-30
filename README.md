@@ -40,6 +40,7 @@ nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
 | 구성 | 역할 |
 | --- | --- |
 | `apps/gateway` | 게이트웨이 코어와 관리자 API. `/gw/:slug/*` 호출 중계, 라우트·클라이언트·사용자·권한·로그·설정·AI 인사이트 관리 |
+| `apps/client-test` | 웹 클라이언트 테스트 앱(3201). 단말 시뮬레이터형 화면에서 전체 시나리오를 원클릭으로 실제 호출하고 요청·응답 원문과 홉 추적을 봅니다 |
 | `apps/console` | 관리 콘솔. 대시보드, 라우트, 클라이언트, 로그, 모니터링, 사용자·역할·권한, 설정, AI 인사이트, 플레이그라운드 |
 | `apps/sample-service` | 샘플 업스트림. 로그인, CRUD, 파일 업로드/다운로드, 에코로 설치 직후 한 바퀴 흐름 증명 |
 | `sdk/typescript`, `sdk/kotlin` | 클라이언트 SDK. API 키, 세션, 본문 암호화 지원 |
@@ -62,6 +63,7 @@ cd sunset-gateway
 | 구성 | 주소 |
 | --- | --- |
 | 관리 콘솔 | http://localhost:3200 |
+| 클라이언트 테스트 | http://localhost:3201 |
 | nginx 경유 | http://localhost:8088 |
 | 게이트웨이 헬스 | http://localhost:8280/health |
 | 샘플 서비스 | http://localhost:8281/health |
@@ -77,8 +79,14 @@ cd sunset-gateway
 
 ## 데모 흐름
 
-1. 콘솔(http://localhost:3200)에 관리자 계정으로 로그인합니다.
-2. **플레이그라운드**에서 시드된 샘플 라우트를 골라 호출해 봅니다.
+1. **클라이언트 테스트**(http://localhost:3201)에서 전체 시나리오를 원클릭으로 실행합니다.
+   연결→로그인→세션→CRUD→파일→암호화→SSE/WebSocket→오류→로그아웃 18단계가
+   실제 호출로 돌고, 단계별 상태 코드·소요 시간·추적 ID가 표시됩니다.
+
+   ![클라이언트 테스트 전체 시나리오](docs/assets/client-test.png)
+
+2. 콘솔(http://localhost:3200)에 관리자 계정으로 로그인합니다.
+   **플레이그라운드**에서 시드된 샘플 라우트를 골라 호출해 봅니다.
    데모 클라이언트 키 `sg_demo_local_only_change_me`는 로컬 데모 전용이며, 운영에서는 데모 클라이언트를 삭제하고 새 클라이언트를 만들어
    키를 발급해 쓰십시오.
 3. **로그**에서 방금 호출의 상태·소요 시간·클라이언트 메타를 확인합니다.
@@ -88,6 +96,22 @@ cd sunset-gateway
 
 샘플 서비스의 데이터는 메모리와 업로드 디렉터리에만 있어 재시작하면 초기화됩니다.
 데모 전용이니 실제 데이터를 넣지 마십시오.
+
+## 클라이언트 테스트 구성
+
+미들웨어는 클라이언트에서 붙어 봐야 합니다. 같은 시나리오
+(연결→로그인→세션→CRUD→파일→암호화→로그아웃)를 네 가지 클라이언트로 시험할 수 있습니다.
+
+| 클라이언트 | 위치 | 여는 법 |
+| --- | --- | --- |
+| 웹 테스트 앱 | `apps/client-test` | 설치 후 http://localhost:3201 |
+| HTML 클라이언트 | `clients/web/index.html` | 파일 하나를 브라우저로 열기 |
+| Android 앱 | `clients/android` | Android Studio에서 열어 실행 |
+| CLI | `scripts/client-test.mjs` | `node scripts/client-test.mjs` |
+
+![HTML 클라이언트 전체 시나리오](docs/assets/client-web.png)
+
+자세한 사용법은 [docs/client-test.md](docs/client-test.md)를 참고하십시오.
 
 ## 주요 기능
 
@@ -189,6 +213,7 @@ npm run build
 
 ## 문서
 
+- [docs/client-test.md](docs/client-test.md) — 클라이언트 테스트 가이드(웹 앱·HTML·Android·CLI)
 - [docs/guide.md](docs/guide.md) — 콘솔 사용설명서(메뉴별 사용법)
 - [docs/api.md](docs/api.md) — 관리자 API, 게이트웨이 호출, 암호화, 세션
 - [docs/deployment.md](docs/deployment.md) — Podman/Kubernetes/Quadlet 배포와 운영

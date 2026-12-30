@@ -43,6 +43,24 @@ console:
       cpu: "1"
       memory: 512Mi
 
+# 웹 클라이언트 테스트 앱(포트 3201). 데모 키 기본값이 있으므로
+# 운영 배포에서는 enabled: false로 끄거나 데모 클라이언트를 삭제하십시오.
+clientTest:
+  enabled: true
+  image:
+    repository: ghcr.io/devsunset/sunset-gateway-client-test
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 3201
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "0.5"
+      memory: 384Mi
+
 sample:
   enabled: true
   image:

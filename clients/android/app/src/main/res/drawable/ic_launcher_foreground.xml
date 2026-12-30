@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SUNSET GATEWAY 아이콘: 지평선 위로 지는 해(앰버)와 게이트 아치. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 게이트 아치 -->
+    <path
+        android:pathData="M30,84 L30,52 A24,24 0 0,1 78,52 L78,84 L68,84 L68,52 A14,14 0 0,0 40,52 L40,84 Z"
+        android:fillColor="#E6EDF3" />
+    <!-- 해 -->
+    <path
+        android:pathData="M54,44 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0"
+        android:fillColor="#F59E0B" />
+    <!-- 지평선 -->
+    <path
+        android:pathData="M24,84 L84,84 L84,88 L24,88 Z"
+        android:fillColor="#FB923C" />
+</vector>

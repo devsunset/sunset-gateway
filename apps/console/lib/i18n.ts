@@ -3,7 +3,7 @@ const dict: Record<string, { ko: string; en: string }> = {
   dashboard: { ko: "대시보드", en: "Dashboard" }, routes: { ko: "라우트", en: "Routes" }, clients: { ko: "클라이언트", en: "Clients" },
   logs: { ko: "요청 로그", en: "Request Logs" }, monitoring: { ko: "모니터링", en: "Monitoring" }, users: { ko: "사용자", en: "Users" },
   roles: { ko: "역할·권한", en: "Roles & Permissions" }, settings: { ko: "설정", en: "Settings" }, ai: { ko: "AI 인사이트", en: "AI Insights" },
-  playground: { ko: "플레이그라운드", en: "Playground" }, login: { ko: "로그인", en: "Sign in" }, logout: { ko: "로그아웃", en: "Sign out" },
+  playground: { ko: "플레이그라운드", en: "Playground" }, clientTest: { ko: "클라이언트 테스트", en: "Client test" }, login: { ko: "로그인", en: "Sign in" }, logout: { ko: "로그아웃", en: "Sign out" },
   search: { ko: "검색", en: "Search" }, create: { ko: "등록", en: "Create" }, edit: { ko: "수정", en: "Edit" }, delete: { ko: "삭제", en: "Delete" },
   save: { ko: "저장", en: "Save" }, cancel: { ko: "취소", en: "Cancel" }, close: { ko: "닫기", en: "Close" }, refresh: { ko: "새로고침", en: "Refresh" },
   name: { ko: "이름", en: "Name" }, description: { ko: "설명", en: "Description" }, enabled: { ko: "활성", en: "Enabled" }, disabled: { ko: "비활성", en: "Disabled" },

@@ -201,6 +201,7 @@ ADMIN_PASSWORD=$admin_password
 SEED_DEMO=true
 SAMPLE_SERVICE_URL=http://localhost:8281
 CONSOLE_PORT=3200
+CLIENT_TEST_PORT=3201
 GATEWAY_PORT=8280
 SAMPLE_PORT=8281
 NGINX_HOST_PORT=8088
@@ -251,9 +252,10 @@ http_ok() {
 }
 
 wait_healthy() {
-  local gateway_port console_port nginx_port
+  local gateway_port console_port client_test_port nginx_port
   gateway_port="$(read_env GATEWAY_PORT)"; gateway_port="${gateway_port:-8280}"
   console_port="$(read_env CONSOLE_PORT)"; console_port="${console_port:-3200}"
+  client_test_port="$(read_env CLIENT_TEST_PORT)"; client_test_port="${client_test_port:-3201}"
   nginx_port="$(read_env NGINX_HOST_PORT)"; nginx_port="${nginx_port:-8088}"
 
   log "서비스가 응답할 때까지 기다립니다(최대 4분)."
@@ -261,8 +263,9 @@ wait_healthy() {
   while [ "$waited" -lt 240 ]; do
     if http_ok "http://localhost:$gateway_port/health" \
        && http_ok "http://localhost:$console_port/login" \
+       && http_ok "http://localhost:$client_test_port/" \
        && http_ok "http://localhost:$nginx_port/health"; then
-      log "게이트웨이·콘솔·nginx 모두 응답합니다."
+      log "게이트웨이·콘솔·클라이언트 테스트·nginx 모두 응답합니다."
       return 0
     fi
     sleep 3
@@ -298,8 +301,9 @@ start_stack() {
 }
 
 print_result() {
-  local console_port gateway_port sample_port nginx_port admin_user admin_pass
+  local console_port client_test_port gateway_port sample_port nginx_port admin_user admin_pass
   console_port="$(read_env CONSOLE_PORT)"; console_port="${console_port:-3200}"
+  client_test_port="$(read_env CLIENT_TEST_PORT)"; client_test_port="${client_test_port:-3201}"
   gateway_port="$(read_env GATEWAY_PORT)"; gateway_port="${gateway_port:-8280}"
   sample_port="$(read_env SAMPLE_PORT)"; sample_port="${sample_port:-8281}"
   nginx_port="$(read_env NGINX_HOST_PORT)"; nginx_port="${nginx_port:-8088}"
@@ -312,6 +316,7 @@ print_result() {
 SUNSET GATEWAY가 실행 중입니다.
 
   관리 콘솔      http://localhost:$console_port
+  클라이언트 테스트 http://localhost:$client_test_port
   nginx 경유     http://localhost:$nginx_port
   게이트웨이     http://localhost:$gateway_port/health
   샘플 서비스    http://localhost:$sample_port/health
@@ -320,8 +325,8 @@ SUNSET GATEWAY가 실행 중입니다.
   관리자 비밀번호 $admin_pass
   (첫 로그인 후 비밀번호 변경이 강제됩니다. 이 값은 .env에도 있습니다.)
 
-  데모 흐름: 콘솔 로그인 -> 플레이그라운드에서 샘플 라우트 호출
-             -> 로그·모니터링에서 호출 기록 확인
+  데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
+             -> 콘솔 로그·모니터링에서 호출 기록 확인
   종료:      ${COMPOSE[*]} -f $COMPOSE_FILE down
   데이터까지 삭제: ./full-setup.sh --reset
 ================================================================

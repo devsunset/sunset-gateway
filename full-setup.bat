@@ -177,6 +177,7 @@ set "ADMIN_VALUE=!RANDOM_SECRET!"
 >>"%ENV_FILE%" echo SEED_DEMO=true
 >>"%ENV_FILE%" echo SAMPLE_SERVICE_URL=http://localhost:8281
 >>"%ENV_FILE%" echo CONSOLE_PORT=3200
+>>"%ENV_FILE%" echo CLIENT_TEST_PORT=3201
 >>"%ENV_FILE%" echo GATEWAY_PORT=8280
 >>"%ENV_FILE%" echo SAMPLE_PORT=8281
 >>"%ENV_FILE%" echo NGINX_HOST_PORT=8088
@@ -204,6 +205,7 @@ for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
 )
 rem 새 환경 변수는 없을 때만 기본값으로 보충합니다(업그레이드 시 자동 반영).
 rem 키가 이미 있으면(빈 값 포함) 운영자가 정한 값으로 보고 건드리지 않습니다.
+findstr /b /c:"CLIENT_TEST_PORT=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo CLIENT_TEST_PORT=3201
 findstr /b /c:"CORS_ORIGINS=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo CORS_ORIGINS=
 findstr /b /c:"TRUST_PROXY=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo TRUST_PROXY=false
 findstr /b /c:"BODY_LIMIT_BYTES=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo BODY_LIMIT_BYTES=104857600
@@ -239,6 +241,9 @@ if "!GW_PORT!"=="" set "GW_PORT=8280"
 call :read_env CONSOLE_PORT
 set "CS_PORT=!READ_ENV_VALUE!"
 if "!CS_PORT!"=="" set "CS_PORT=3200"
+call :read_env CLIENT_TEST_PORT
+set "CT_PORT=!READ_ENV_VALUE!"
+if "!CT_PORT!"=="" set "CT_PORT=3201"
 call :read_env NGINX_HOST_PORT
 set "NX_PORT=!READ_ENV_VALUE!"
 if "!NX_PORT!"=="" set "NX_PORT=8088"
@@ -249,9 +254,11 @@ call :http_ok "http://localhost:!GW_PORT!/health"
 if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!CS_PORT!/login"
 if errorlevel 1 goto wait_more
+call :http_ok "http://localhost:!CT_PORT!/"
+if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!NX_PORT!/health"
 if errorlevel 1 goto wait_more
-echo [full-setup] 게이트웨이·콘솔·nginx 모두 응답합니다.
+echo [full-setup] 게이트웨이·콘솔·클라이언트 테스트·nginx 모두 응답합니다.
 exit /b 0
 :wait_more
 if !WAITED! GEQ 240 exit /b 1
@@ -289,6 +296,9 @@ exit /b 1
 call :read_env CONSOLE_PORT
 set "CS_PORT=!READ_ENV_VALUE!"
 if "!CS_PORT!"=="" set "CS_PORT=3200"
+call :read_env CLIENT_TEST_PORT
+set "CT_PORT=!READ_ENV_VALUE!"
+if "!CT_PORT!"=="" set "CT_PORT=3201"
 call :read_env GATEWAY_PORT
 set "GW_PORT=!READ_ENV_VALUE!"
 if "!GW_PORT!"=="" set "GW_PORT=8280"
@@ -308,6 +318,7 @@ echo ================================================================
 echo SUNSET GATEWAY가 실행 중입니다.
 echo.
 echo   관리 콘솔      http://localhost:!CS_PORT!
+echo   클라이언트 테스트 http://localhost:!CT_PORT!
 echo   nginx 경유     http://localhost:!NX_PORT!
 echo   게이트웨이     http://localhost:!GW_PORT!/health
 echo   샘플 서비스    http://localhost:!SM_PORT!/health
@@ -316,8 +327,8 @@ echo   관리자 아이디  !ADMIN_USER!
 echo   관리자 비밀번호 !ADMIN_PASS!
 echo   (첫 로그인 후 비밀번호 변경이 강제됩니다. 이 값은 .env에도 있습니다.)
 echo.
-echo   데모 흐름: 콘솔 로그인 -^> 플레이그라운드에서 샘플 라우트 호출
-echo              -^> 로그·모니터링에서 호출 기록 확인
+echo   데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
+echo              -^> 콘솔 로그·모니터링에서 호출 기록 확인
 echo   종료:      !COMPOSE! -f %COMPOSE_FILE% down
 echo   데이터까지 삭제: full-setup.bat --reset
 echo ================================================================

@@ -2,6 +2,7 @@
 
 Android/Kotlin용 단일 파일 클라이언트입니다. `SunsetGatewayClient.kt` 하나를 프로젝트에 복사해 쓰면 됩니다.
 패키지는 `dev.sunset.gateway`입니다.
+전체 흐름을 한 바퀴 확인하는 클라이언트 테스트 예제는 `ClientTestExample.kt`에 있습니다.
 
 - API 키 인증 (`x-api-key`)
 - 세션 발급·자동 재사용 (`POST /gw/_session`, `x-session-token`), 만료 시 1회 재발급 재시도
@@ -143,6 +144,58 @@ suspend fun demo(file: File) = withContext(Dispatchers.IO) {
     }
 }
 ```
+
+## 클라이언트 테스트 예제
+
+`ClientTestExample.kt`는 터미널 CLI(`scripts/client-test.mjs`)와 같은
+시나리오를 Kotlin 코드로 실행하는 예제입니다.
+세션 발급, 샘플 로그인/내 정보, CRUD 한 바퀴, 파일 업로드/다운로드
+내용 일치 확인, 암호화 끄기/v2/필드 전송 바이트 비교,
+잘못된 API 키 401 같은 오류 처리, 로그아웃까지 단계별 통과/실패와
+소요 시간을 출력합니다.
+
+Android에서는 두 파일을 복사한 뒤 백그라운드에서 호출합니다.
+
+```kotlin
+import dev.sunset.gateway.ClientTestExample
+import dev.sunset.gateway.SunsetGatewayClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+suspend fun runClientTest() = withContext(Dispatchers.IO) {
+    val baseUrl = "https://gateway.example.com"
+    val client = SunsetGatewayClient(
+        baseUrl = baseUrl,
+        apiKey = "발급받은 API 키",
+        app = "my-android-app",
+        encryptionKeyBase64 = "base64로 인코딩된 32바이트 키",
+    )
+    val results = ClientTestExample(
+        client = client,
+        baseUrl = baseUrl,
+        appId = "my-android-app",
+    ).runAll()
+    val failed = results.filter { !it.ok }
+    // failed가 비어 있으면 전체 통과입니다.
+}
+```
+
+JVM에서는 OkHttp와 org.json 의존성을 넣고 `main`을 실행하면 됩니다.
+접속 정보는 환경 변수 `SUNSET_GATEWAY_URL`, `SUNSET_API_KEY`,
+`SUNSET_ENCRYPTION_KEY`, `SUNSET_APP_ID`로 바꿀 수 있고,
+로컬 주소(`localhost`)에서는 데모 키가 기본값입니다.
+실패한 단계가 있으면 종료 코드 1로 끝납니다.
+
+```bash
+# 예시: 로컬 게이트웨이(8280)가 떠 있을 때
+SUNSET_GATEWAY_URL=http://localhost:8280 ./gradlew run
+```
+
+> 이 예제도 위 검증 상태 안내와 마찬가지로 **컴파일 검증을 하지
+> 않았습니다.** SDK 공개 메서드 시그니처에 맞춰 작성했으니,
+> 실제 프로젝트에 넣을 때 컴파일과 동작을 한 번 확인해 주세요.
+> 전체 테스트 도구 설명은 [docs/client-test.md](../../docs/client-test.md)를
+> 참고하십시오.
 
 ## 필드 암호화 (경량 선택지)
 

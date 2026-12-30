@@ -83,3 +83,14 @@
   실제 구현 계약으로 정정, 벤치 페이로드 유효 JSON화.
 - 미검증: 사용자 PC full-setup.bat, Kubernetes 실클러스터·Quadlet·TLS,
   Kotlin 컴파일, 외부 AI 실호출, PostgreSQL/Redis 실스택(CI compose가 검증).
+
+## 3차 클라이언트 테스트 고도화 (2026-12-30)
+- 웹 클라이언트 테스트 앱 apps/client-test(3201): 단말 시뮬레이터형, 원클릭 전체 18단계,
+  요청 인스펙터·홉 추적, 암호화 비교, SSE/WebSocket, 429·미니 부하, SDK 예제.
+- HTML 클라이언트 clients/web/index.html: 단일 파일, 원본 서비스 타입 전송 구성 현대화, 전체 20단계.
+- Android 앱 clients/android: Kotlin+Compose, 전체 15단계, assembleDebug 빌드 검증, CI 빌드 잡 추가.
+- CLI scripts/client-test.mjs: 시나리오 9종, 전체 28/28 실측, 추적 ID로 콘솔 로그 연결.
+- 게이트웨이 CORS 메서드(PUT/PATCH/DELETE)·노출 헤더 확장, Kotlin SDK KDoc 컴파일 버그 수정.
+- compose·Containerfile·Kubernetes·Helm·Quadlet·full-setup·CI에 클라이언트 테스트 앱 포함,
+  콘솔 메뉴에서 클라이언트 테스트로 링크.
+- 미검증: Android 에뮬레이터/실기기 실행·화면 캡쳐, 사용자 PC full-setup.bat.
