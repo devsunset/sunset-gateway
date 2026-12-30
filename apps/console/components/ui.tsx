@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Inbox, Search, TriangleAlert, X, CircleCheck } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Inbox, RefreshCw, Search, TriangleAlert, X, CircleCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { t } from "@/lib/i18n";
 
@@ -43,7 +43,7 @@ export function Logo({ size = 34 }: { size?: number }) {
 }
 
 /* ---------- modal ---------- */
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, footer, wide, hideClose }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; hideClose?: boolean }) {
   useEffect(() => {
     const fn = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", fn);
@@ -54,7 +54,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
     <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head"><h2>{title}</h2>
-          <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="닫기"><X size={16} /></button>
+          {!hideClose && <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="닫기"><X size={16} /></button>}
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -111,11 +111,11 @@ export function Select({ value, options, onChange, placeholder, ariaLabel }: { v
 }
 
 /* ---------- toggle ---------- */
-export function Toggle({ checked, onChange, label, desc }: { checked: boolean; onChange: (v: boolean) => void; label: string; desc?: string }) {
+export function Toggle({ checked, onChange, label, desc, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; desc?: string; disabled?: boolean }) {
   return (
-    <div className="switch-row">
+    <div className="switch-row" style={disabled ? { opacity: .55 } : undefined}>
       <div><div className="sw-label">{label}</div>{desc && <div className="sw-desc">{desc}</div>}</div>
-      <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)} />
+      <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className={`switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)} />
     </div>
   );
 }
@@ -145,9 +145,9 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   return (
     <div className="state">
       <TriangleAlert size={34} color="var(--red)" />
-      <div className="state-title">불러오지 못했습니다</div>
+      <div className="state-title">{lang === "ko" ? "불러오지 못했습니다" : "Failed to load"}</div>
       <div>{message}</div>
-      {onRetry && <button type="button" className="btn" onClick={onRetry}><Search size={15} />{t(lang, "refresh")}</button>}
+      {onRetry && <button type="button" className="btn" onClick={onRetry}><RefreshCw size={15} />{t(lang, "refresh")}</button>}
     </div>
   );
 }
@@ -164,12 +164,13 @@ export function DeniedState() {
 
 /* ---------- pagination / search ---------- */
 export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
+  const { lang } = useAuth();
   const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <div className="pagination">
-      <span>전체 {total.toLocaleString()}건 · {page} / {pages} 페이지</span>
-      <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={14} />이전</button>
-      <button type="button" className="btn btn-sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>다음<ChevronRight size={14} /></button>
+      <span>{lang === "ko" ? `전체 ${total.toLocaleString()}건 · ${page} / ${pages} 페이지` : `${total.toLocaleString()} items · page ${page} / ${pages}`}</span>
+      <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft size={14} />{lang === "ko" ? "이전" : "Prev"}</button>
+      <button type="button" className="btn btn-sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>{lang === "ko" ? "다음" : "Next"}<ChevronRight size={14} /></button>
     </div>
   );
 }

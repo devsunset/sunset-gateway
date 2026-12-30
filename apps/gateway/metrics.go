@@ -42,6 +42,13 @@ func NewMetrics() *Metrics {
 	}
 }
 
+func escapeLabelValue(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `"`, `\"`)
+	value = strings.ReplaceAll(value, "\n", `\n`)
+	return value
+}
+
 func labelText(labels map[string]string) string {
 	if len(labels) == 0 {
 		return ""
@@ -53,16 +60,21 @@ func labelText(labels map[string]string) string {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		value := strings.ReplaceAll(labels[k], `\`, `\\`)
-		value = strings.ReplaceAll(value, `"`, `\"`)
-		parts = append(parts, fmt.Sprintf(`%s="%s"`, k, value))
+		parts = append(parts, fmt.Sprintf(`%s="%s"`, k, escapeLabelValue(labels[k])))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
 }
 
 func (m *Metrics) RecordGateway(routeSlug string, statusCode int, durationMs int64) {
+	// 공격자가 임의 슬러그로 라벨 카디널리티를 무한히 늘리지 못하게 합니다.
+	if !slugRe.MatchString(routeSlug) {
+		routeSlug = "_invalid"
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, exists := m.durations[routeSlug]; !exists && len(m.durations) >= 1000 {
+		routeSlug = "_other"
+	}
 	m.requests[fmt.Sprintf("%s|%d", routeSlug, statusCode)]++
 	bucket := m.durations[routeSlug]
 	if bucket == nil {
@@ -138,7 +150,8 @@ func (m *Metrics) Render(extra metricsExtra) string {
 	add("# TYPE sunset_gateway_requests_total counter")
 	for _, key := range sortedKeys(m.requests) {
 		route, status, _ := strings.Cut(key, "|")
-		add(fmt.Sprintf(`sunset_gateway_requests_total{route="%s",status="%s"} %d`, route, status, m.requests[key]))
+		add(fmt.Sprintf(`sunset_gateway_requests_total{route="%s",status="%s"} %d`,
+			escapeLabelValue(route), escapeLabelValue(status), m.requests[key]))
 	}
 	add("# HELP sunset_gateway_request_duration_ms_sum 라우트별 소요 시간 합(ms)")
 	add("# TYPE sunset_gateway_request_duration_ms_sum counter")
@@ -149,8 +162,8 @@ func (m *Metrics) Render(extra metricsExtra) string {
 	sort.Strings(durationKeys)
 	for _, route := range durationKeys {
 		bucket := m.durations[route]
-		add(fmt.Sprintf(`sunset_gateway_request_duration_ms_sum{route="%s"} %d`, route, bucket.sum))
-		add(fmt.Sprintf(`sunset_gateway_request_duration_ms_count{route="%s"} %d`, route, bucket.count))
+		add(fmt.Sprintf(`sunset_gateway_request_duration_ms_sum{route="%s"} %d`, escapeLabelValue(route), bucket.sum))
+		add(fmt.Sprintf(`sunset_gateway_request_duration_ms_count{route="%s"} %d`, escapeLabelValue(route), bucket.count))
 	}
 	byName := map[string][][2]any{}
 	for key, value := range m.counters {

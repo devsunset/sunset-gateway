@@ -6,6 +6,7 @@ FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY apps/console/package.json apps/console/package.json
+COPY apps/client-test/package.json apps/client-test/package.json
 COPY apps/sample-service/package.json apps/sample-service/package.json
 COPY sdk/typescript/package.json sdk/typescript/package.json
 RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; \
@@ -15,7 +16,9 @@ FROM node:26-alpine AS builder
 WORKDIR /app
 # 콘솔의 /api, /gw 프록시 대상은 런타임 환경 변수로 바꿀 수 있어야 하므로
 # 빌드 시점 기본값만 넣고 실제 값은 compose/Kubernetes에서 주입합니다.
-ENV GATEWAY_INTERNAL_URL=http://gateway:8080
+ARG NEXT_PUBLIC_CLIENT_TEST_URL=http://localhost:3201
+ENV GATEWAY_INTERNAL_URL=http://gateway:8080 \
+    NEXT_PUBLIC_CLIENT_TEST_URL=$NEXT_PUBLIC_CLIENT_TEST_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build -w @sunset/console

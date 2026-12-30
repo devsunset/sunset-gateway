@@ -32,6 +32,8 @@ type App struct {
 	auditLastHash string
 	auditLoaded   bool
 
+	loginSem chan struct{}
+
 	lastUsedMu sync.Mutex
 	lastUsedAt map[string]time.Time
 
@@ -50,34 +52,37 @@ func newApp(cfg Config, store Store, kv KvStore, status DependencyStatus) *App {
 	settings.OnInvalidate = snapshot.Invalidate
 	metrics := NewMetrics()
 	circuits := newCircuitStore()
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxIdleConns:          200,
-		MaxIdleConnsPerHost:   64,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-		// 업스트림 gzip은 게이트웨이가 직접 해제·재압축하므로 자동 압축을 끕니다.
-		DisableCompression: true,
-		ForceAttemptHTTP2:  true,
-	}
-	return &App{
+	app := &App{
 		Config: cfg, Store: store, Kv: kv, Settings: settings, Status: status,
 		Metrics: metrics, Circuits: circuits, Snapshot: snapshot,
 		KeyCache: NewKeyCache(), ResponseCache: NewResponseCache(),
-		LogQueue: NewLogQueue(store, metrics),
-		Sync:     NewSharedStateSync(kv, metrics, circuits, false),
-		Tracer:   NewTracer(cfg.OTLPEndpoint, metrics),
-		HTTPClient: &http.Client{
-			Transport: transport,
-			// 리다이렉트는 따라가지 않고 그대로 중계합니다(Node판 redirect: manual).
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		LogQueue:   NewLogQueue(store, metrics),
+		Sync:       NewSharedStateSync(kv, metrics, circuits, false),
+		Tracer:     NewTracer(cfg.OTLPEndpoint, metrics),
+		loginSem:   make(chan struct{}, 8),
 		lastUsedAt: map[string]time.Time{},
 		wsTunnels:  map[netConn]bool{},
 	}
+	app.HTTPClient = &http.Client{
+		Transport: &http.Transport{
+			// 환경 변수 프록시를 거치면 SSRF 다이얼 검사를 우회하므로 쓰지 않습니다.
+			Proxy:                 nil,
+			DialContext:           app.dialUpstream,
+			MaxIdleConns:          200,
+			MaxIdleConnsPerHost:   64,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+			// 업스트림 gzip은 게이트웨이가 직접 해제·재압축하므로 자동 압축을 끕니다.
+			DisableCompression: true,
+			ForceAttemptHTTP2:  true,
+		},
+		// 리다이렉트는 따라가지 않고 그대로 중계합니다(Node판 redirect: manual).
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	return app
 }
 
 // invalidateSnapshot: 관리자 쓰기 후 스냅샷 즉시 무효화(라우트 변경 시 응답 캐시도 함께).
@@ -161,7 +166,8 @@ func (a *App) audit(ctx context.Context, rc *requestContext, action, resource st
 		requestID = &rc.RequestID
 	}
 	a.writeAudit(ctx, AuditLogDoc{
-		Actor: actor, Action: action, Resource: resource,
-		ResourceID: resourceID, Detail: detail, IP: ip, RequestID: requestID,
+		Actor: sanitizeLogValue(actor, 128), Action: action, Resource: resource,
+		ResourceID: resourceID, Detail: sanitizeLogValue(detail, 1024),
+		IP: ip, RequestID: requestID,
 	})
 }

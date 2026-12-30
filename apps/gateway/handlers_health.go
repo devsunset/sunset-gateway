@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"math"
 	"net/http"
 	"sort"
@@ -44,6 +45,13 @@ func (a *App) registerHealthRoutes(rt *router) {
 		if a.Status.KvFallback {
 			warnings = append(warnings, "REDIS_URL이 없거나 연결에 실패해 메모리 폴백을 사용 중입니다(속도 제한·세션은 단일 인스턴스 기준).")
 		}
+		if !isLoopback(remoteIP(r)) {
+			// 외부에는 준비 여부만 알리고 의존성 구성·경고는 노출하지 않습니다.
+			writeJSON(w, status, map[string]any{
+				"status": state, "ready": !configuredDown, "timestamp": nowIso(),
+			})
+			return nil
+		}
 		writeJSON(w, status, map[string]any{
 			"status": state, "ready": !configuredDown, "timestamp": nowIso(),
 			"dependencies": map[string]any{
@@ -71,13 +79,14 @@ func (a *App) registerHealthRoutes(rt *router) {
 			} else {
 				token = r.Header.Get("X-Metrics-Token")
 			}
-			if token != a.Config.MetricsToken {
+			if subtle.ConstantTimeCompare([]byte(token), []byte(a.Config.MetricsToken)) != 1 {
 				writeJSON(w, 401, map[string]any{
 					"error": map[string]any{"code": "UNAUTHORIZED", "message": "메트릭 토큰이 필요합니다."},
 				})
 				return nil
 			}
-		} else if !isLoopback(rc.ClientIP) {
+		} else if !isLoopback(remoteIP(r)) {
+			// X-Forwarded-For 위조로 루프백인 척할 수 없게 실제 접속 주소를 봅니다.
 			writeJSON(w, 403, map[string]any{
 				"error": map[string]any{
 					"code":    "FORBIDDEN",

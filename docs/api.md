@@ -23,8 +23,8 @@
   자원별 필터를 함께 쓸 수 있습니다.
 - CORS 허용 오리진은 환경 변수 `CORS_ORIGINS`(쉼표 구분)로 정합니다.
   비어 있으면 CORS 헤더를 붙이지 않습니다.
-- 요청 본문 상한은 환경 변수 `BODY_LIMIT_BYTES`와
-  설정 `upload.maxBytes` 중 작은 쪽이 적용됩니다.
+- 요청 본문 상한은 환경 변수 `BODY_LIMIT_BYTES`입니다.
+  멀티파트 업로드는 설정 `upload.maxBytes`도 함께 적용돼 작은 쪽이 한계입니다.
 
 ## 관리자 API 인증
 
@@ -53,6 +53,7 @@ curl -X POST http://localhost:8280/api/auth/login \
 | `POST /api/auth/login` | 로그인, 토큰 발급 |
 | `GET /api/auth/me` | 내 정보와 권한 조회 |
 | `POST /api/auth/change-password` | 비밀번호 변경 `{currentPassword, newPassword}` |
+| `POST /api/auth/logout` | 로그아웃 |
 
 ## 관리자 API 자원
 
@@ -72,6 +73,7 @@ curl -X POST http://localhost:8280/api/auth/login \
 | AI | `GET /api/ai/status`, `POST /api/ai/analyze`, `GET /api/ai/suggestions`, `POST /api/ai/suggestions/:id/approve`, `POST /api/ai/suggestions/:id/reject` | `ai:view` / `ai:manage` |
 | 감사 로그 | `GET /api/audit-logs` | `logs:view` |
 | 헬스 | `GET /health`, `GET /ready` (인증 없음) | - |
+| 메트릭 | `GET /metrics` (Prometheus 형식) | `METRICS_TOKEN` 설정 시 Bearer 토큰, 없으면 루프백만 |
 
 ### 라우트 필드
 
@@ -87,7 +89,7 @@ curl -X POST http://localhost:8280/api/auth/login \
     { "url": "http://sample:8081", "weight": 2, "enabled": true },
     { "url": "http://sample2:8081", "weight": 1, "enabled": true }
   ],
-  "methods": ["GET", "POST", "PUT", "DELETE"],
+  "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
   "authRequired": true,
   "sessionRequired": false,
   "encryptionMode": "off",
@@ -100,7 +102,10 @@ curl -X POST http://localhost:8280/api/auth/login \
   "tags": ["demo"],
   "headers": {},
   "healthPath": "/health",
-    "cacheTtlSeconds": 60,
+  "cacheTtlSeconds": 60,
+  "compressResponse": true,
+  "lastHealthStatus": "unknown",
+  "lastHealthAt": null,
   "createdAt": "2026-12-30T00:00:00.000Z",
   "updatedAt": "2026-12-30T00:00:00.000Z"
 }
@@ -144,8 +149,9 @@ API 키 발급(`POST /api/clients/:id/api-keys`) 응답에서만
 이후 조회에서는 키 앞부분(prefix)과 보유 여부만 보입니다.
 데모 클라이언트 키는 시드 시 고정 데모 키
 `sg_demo_local_only_change_me`를 쓰며 로컬 데모 전용입니다.
-운영에서는 데모 클라이언트를 삭제하고 새 클라이언트를 만들어
-키를 발급해 쓰십시오.
+운영에서는 `SEED_DEMO=false`로 재시작한 뒤 데모 클라이언트를 삭제하고
+새 클라이언트를 만들어 키를 발급해 쓰십시오.
+시드가 켜진 채 삭제만 하면 재시작 때 다시 생깁니다.
 
 ### 설정
 
@@ -217,7 +223,8 @@ curl http://localhost:8280/gw/sample/echo?hello=world \
 
 - 헤더 `x-api-key: <key>` 또는 `Authorization: ApiKey <key>`
 - 라우트 `authRequired`가 켜져 있으면 필수입니다.
-- 클라이언트의 `allowedRouteSlugs`에 해당 슬러그가 없으면 거부됩니다.
+- 클라이언트의 `allowedRouteSlugs`가 비어 있으면 모든 라우트를 허용하고,
+  목록이 있는데 해당 슬러그가 없으면 거부됩니다.
 - 키가 없거나 잘못되면 401, 허용되지 않은 라우트면 403을 반환합니다.
 
 ### 세션
@@ -366,14 +373,16 @@ AAD가 없고 크기가 약 33% 늘어납니다.
 
 | 상태 | 의미 |
 | --- | --- |
-| 400 | 암호화 본문·필드 복호화 실패, 잘못된 프레임 |
+| 400 | 암호화 본문·필드 복호화 실패, 잘못된 프레임, 평문 거부(`required` 라우트), 암호문 거부(`off` 라우트) |
 | 401 | API 키 또는 세션 토큰이 없거나 잘못됨 |
-| 403 | 허용되지 않은 라우트, 비활성 클라이언트, 평문 거부(`required` 라우트), 암호문 거부(`off` 라우트) |
-| 404 | 등록되지 않았거나 꺼진 라우트 슬러그 |
+| 403 | 허용되지 않은 라우트, 비활성 클라이언트 |
+| 404 | 등록되지 않은 라우트 슬러그 |
 | 405 | 라우트가 허용하지 않는 메서드 |
 | 413 | 본문·업로드 용량 초과(`BODY_LIMIT_BYTES`, `upload.maxBytes`) |
+| 415 | 지원하지 않는 본문 형식(Content-Type) |
 | 429 | 속도 제한 초과. `retry-after` 헤더만큼 기다리십시오 |
-| 502 | 업스트림 연결 실패 또는 서킷 브레이커 열림 |
+| 502 | 업스트림 연결 실패, 잘못된 업스트림 URL |
+| 503 | 꺼진 라우트, 서킷 브레이커 열림, 사용 가능한 업스트림 없음 |
 | 504 | 업스트림 타임아웃(`timeoutMs`) |
 
 모든 호출은 성공·실패와 무관하게 요청 로그에 기록됩니다.
@@ -387,13 +396,17 @@ AAD가 없고 크기가 약 33% 늘어납니다.
 
 | 엔드포인트 | 설명 |
 | --- | --- |
+| `GET /` | 서비스 정보 |
 | `GET /health` | 헬스 체크 |
 | `POST /auth/login` | 데모 계정 로그인 `{username, password}` |
 | `POST /auth/logout` | 로그아웃 |
-| `GET /echo` | 요청 정보 에코 |
+| `GET /auth/me` | 내 정보 조회(Bearer 토큰) |
+| `GET/POST /echo` | 요청 정보 에코 |
+| `GET /events` | SSE tick 이벤트 스트림 |
 | `GET/POST /items`, `GET/PUT/DELETE /items/:id` | CRUD 데모 |
 | `POST /files` | 멀티파트 파일 업로드 |
-| `GET /files`, `GET /files/:id/download` | 파일 목록·다운로드 |
+| `GET /files`, `GET /files/:id` | 파일 목록·메타 조회 |
+| `GET /files/:id/download`, `DELETE /files/:id` | 파일 다운로드·삭제 |
 
 응답은 JSON이고 오류는 `{error:{code,message}}` 형식입니다.
 데모 계정은 아이디 `demo`, 비밀번호 `demo1234`입니다.

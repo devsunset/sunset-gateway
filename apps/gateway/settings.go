@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -188,4 +190,67 @@ func settingStringList(values map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+var extensionRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
+
+// validateSettingValues는 설정값의 타입·범위를 검사합니다(수정 API와 가져오기 공통).
+// 범위 밖 값(세션 TTL 무한, 속도 제한 0=무제한, 업로드 상한 음수 등)을 막습니다.
+func validateSettingValues(values map[string]any) error {
+	numericRanges := map[string][2]float64{
+		"gateway.defaultRateLimitPerMinute": {1, 1000000},
+		"gateway.circuitBreakerThreshold":   {1, 1000},
+		"gateway.circuitBreakerResetMs":     {100, 3600000},
+		"log.retentionDays":                 {0, 3650},
+		"upload.maxBytes":                   {1, 1024 * 1024 * 1024},
+		"session.ttlMinutes":                {1, 10080},
+	}
+	for key, value := range values {
+		if !isSettingKey(key) {
+			return badRequestError("알 수 없는 설정 키입니다: "+key, "")
+		}
+		if rangeLimit, ok := numericRanges[key]; ok {
+			number, isNumber := value.(float64)
+			if !isNumber || math.IsNaN(number) || math.IsInf(number, 0) ||
+				number != math.Trunc(number) ||
+				number < rangeLimit[0] || number > rangeLimit[1] {
+				return badRequestError("설정값이 올바르지 않습니다: "+key, "")
+			}
+			continue
+		}
+		switch key {
+		case "ai.enabled", "gateway.allowPrivateUpstream":
+			if _, isBool := value.(bool); !isBool {
+				return badRequestError("설정값이 올바르지 않습니다: "+key, "")
+			}
+		case "upload.allowedExtensions":
+			list, isList := value.([]any)
+			if !isList || len(list) == 0 || len(list) > 100 {
+				return badRequestError("설정값이 올바르지 않습니다: "+key, "")
+			}
+			for _, item := range list {
+				text, isText := item.(string)
+				if !isText || !extensionRe.MatchString(
+					strings.TrimPrefix(strings.ToLower(strings.TrimSpace(text)), ".")) {
+					return badRequestError("설정값이 올바르지 않습니다: "+key, "")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// clampSettingNumber는 저장된 구값이 범위를 벗어나도 안전한 범위로 제한합니다.
+func clampSettingNumber(values map[string]any, key string, fallback, min, max float64) float64 {
+	value := settingNumber(values, key, fallback)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return fallback
+	}
+	if value < min {
+		return min
+	}
+	if value > max {
+		return max
+	}
+	return value
 }

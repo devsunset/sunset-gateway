@@ -10,7 +10,7 @@ Network=sunset-gateway.network
 EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
 Environment=POSTGRES_DB=sunset_gateway
 Environment=POSTGRES_USER=sunset
-PublishPort=55432:5432
+PublishPort=127.0.0.1:55432:5432
 Volume=sunset-gateway-postgres-data.volume:/var/lib/postgresql/data
 HealthCmd=pg_isready -U sunset -d sunset_gateway
 HealthInterval=10s

@@ -18,6 +18,15 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 		}
 	}
 	ctx := r.Context()
+	// 섹션별 관리 권한이 있어야 가져올 수 있습니다(settings:manage만으로
+	// 역할·라우트·클라이언트를 탈취하는 우회 차단).
+	for section, permission := range map[string]string{
+		"roles": "roles:manage", "routes": "routes:manage", "clients": "clients:manage",
+	} {
+		if body[section] != nil && !contains(rc.AuthUser.Permissions, permission) {
+			return forbiddenError("가져오기에 필요한 권한이 없습니다: "+permission, "")
+		}
+	}
 	counts := map[string]int{"settings": 0, "routes": 0, "roles": 0, "clients": 0}
 
 	if rawSettings, ok := body["settings"].(map[string]any); ok {
@@ -26,6 +35,9 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 			if isSettingKey(key) {
 				patch[key] = value
 			}
+		}
+		if err := validateSettingValues(patch); err != nil {
+			return err
 		}
 		if len(patch) > 0 {
 			if _, err := a.Settings.Update(ctx, patch); err != nil {
@@ -64,6 +76,9 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 			}
 			if permissionList == nil {
 				permissionList = []string{}
+			}
+			if !actorCanGrant(rc, permissionList) {
+				return forbiddenError("자신이 보유하지 않은 권한은 역할에 부여할 수 없습니다.", "")
 			}
 			var found *RoleDoc
 			for i := range existing {
@@ -153,9 +168,9 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 					}
 				}
 			}
-			if forbiddenCustomHeader(headers) != "" {
+			if err := validateCustomHeaders(headers); err != nil {
 				return badRequestError(
-					fmt.Sprintf("라우트 %s에 금지된 커스텀 헤더가 있습니다.", slug), "HEADER_FORBIDDEN")
+					fmt.Sprintf("라우트 %s: %s", slug, err.Error()), "HEADER_FORBIDDEN")
 			}
 			merged["headers"] = headers
 
@@ -210,6 +225,30 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 			mode := normalizeEncryptionMode(&candidate)
 			candidate.EncryptionMode = &mode
 			candidate.RequireEncryption = mode == "required"
+			if len([]rune(candidate.Name)) > 120 || len([]rune(candidate.Description)) > 500 ||
+				!validateUpstreamPath(candidate.UpstreamPath) ||
+				!validateUpstreamPath(candidate.HealthPath) ||
+				len(candidate.Tags) > 20 || len(candidate.Upstreams) > 20 ||
+				candidate.RateLimitPerMinute < 0 || candidate.RateLimitPerMinute > 1000000 ||
+				candidate.TimeoutMs < 100 || candidate.TimeoutMs > 300000 ||
+				candidate.RetryCount < 0 || candidate.RetryCount > 5 ||
+				(candidate.CacheTTLSeconds != nil &&
+					(*candidate.CacheTTLSeconds < 0 || *candidate.CacheTTLSeconds > 86400)) {
+				return badRequestError(
+					fmt.Sprintf("라우트 %s의 값이 허용 범위를 벗어났습니다.", slug), "VALIDATION_ERROR")
+			}
+			for _, method := range candidate.Methods {
+				if !contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}, method) {
+					return badRequestError(
+						fmt.Sprintf("라우트 %s의 메서드가 올바르지 않습니다.", slug), "VALIDATION_ERROR")
+				}
+			}
+			for _, upstream := range candidate.Upstreams {
+				if upstream.Weight < 0 || upstream.Weight > 1000 {
+					return badRequestError(
+						fmt.Sprintf("라우트 %s의 업스트림 가중치가 올바르지 않습니다.", slug), "VALIDATION_ERROR")
+				}
+			}
 			if _, err := validateUpstreamURLResolved(ctx, candidate.UpstreamURL, allowPrivate); err != nil {
 				return badRequestError(fmt.Sprintf("라우트 %s: %s", slug, err.Error()), "UPSTREAM_INVALID")
 			}
@@ -299,6 +338,16 @@ func (a *App) handleAdminImport(w http.ResponseWriter, r *http.Request, rc *requ
 			}
 			if rate, ok := normalizeJSONNumbers(raw["rateLimitPerMinute"]).(float64); ok {
 				client.RateLimitPerMinute = int(rate)
+			}
+			if len([]rune(client.Name)) > 120 || len([]rune(client.Description)) > 500 ||
+				len(client.AllowedRouteSlugs) > 100 ||
+				client.RateLimitPerMinute < 0 || client.RateLimitPerMinute > 1000000 {
+				return validationError("clients", "값이 허용 범위를 벗어났습니다")
+			}
+			for _, slug := range client.AllowedRouteSlugs {
+				if !slugRe.MatchString(slug) {
+					return validationError("clients.allowedRouteSlugs", "형식이 올바르지 않습니다")
+				}
 			}
 			if err := putTyped(ctx, a.Store, "clients", client.ID, client); err != nil {
 				return err

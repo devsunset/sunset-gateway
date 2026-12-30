@@ -70,6 +70,8 @@ const dict: Record<string, { ko: string; en: string }> = {
   pgEncryptedReq: { ko: "요청 암호화됨", en: "Request encrypted" },
 };
 export function t(lang: Lang, key: string): string { return dict[key]?.[lang] ?? key; }
+/** 화면별 문구를 그 자리에서 한/영으로 고릅니다. 공통 문구는 위 dict의 t()를 씁니다. */
+export function L(lang: Lang, ko: string, en: string): string { return lang === "en" ? en : ko; }
 /** {name} 자리표시자를 치환합니다. 예: tf(lang, "exported", { name: "logs.csv" }) */
 export function tf(lang: Lang, key: string, vars: Record<string, string | number>): string {
   return t(lang, key).replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? `{${k}}`));

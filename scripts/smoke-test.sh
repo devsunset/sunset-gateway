@@ -4,6 +4,10 @@
 # (응답 암호화 포함) -> 인증 없는 호출 거부 -> 로그 확인 -> 정리
 # v2 암호화 호출에는 Node.js가 필요합니다(표준 crypto로 프레임 생성·복호화).
 #
+# 주의: 첫 로그인 비밀번호 변경이 강제된 계정으로 실행하면 임시로 바꿨다가
+# 원래 비밀번호로 되돌립니다. 이 과정에서 강제 변경 상태는 해제되므로,
+# 운영 계정에서는 실행 후 비밀번호를 직접 바꾸십시오.
+#
 # 사용법:
 #   ADMIN_PASSWORD=... scripts/smoke-test.sh
 # 환경 변수:
@@ -16,12 +20,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GATEWAY_URL="${GATEWAY_URL:-http://localhost:8280}"
-CONSOLE_URL="${CONSOLE_URL:-http://localhost:3200}"
+CONSOLE_URL="${CONSOLE_URL-http://localhost:3200}"
 SMOKE_UPSTREAM_URL="${SMOKE_UPSTREAM_URL:-http://sample:8081}"
+GATEWAY_URL="${GATEWAY_URL%/}"
+CONSOLE_URL="${CONSOLE_URL%/}"
 
 # .env에서 관리자 계정을 읽습니다(이미 환경 변수로 준 값이 우선).
 if [ -f "$ROOT/.env" ]; then
   while IFS='=' read -r key value; do
+    value="${value%$'\r'}"
     case "$key" in
       ADMIN_USERNAME) ADMIN_USERNAME="${ADMIN_USERNAME:-$value}" ;;
       ADMIN_PASSWORD) ADMIN_PASSWORD="${ADMIN_PASSWORD:-$value}" ;;
@@ -107,14 +114,21 @@ if [ "$MUST_CHANGE" = "True" ] || [ "$MUST_CHANGE" = "true" ]; then
 import json, os
 print(json.dumps({"currentPassword": os.environ["SMOKE_CUR"], "newPassword": os.environ["SMOKE_NEW"]}))
 ')"
-  curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$change_body" >/dev/null \
+  # 비밀번호 변경 시 기존 토큰이 폐기되고 새 토큰이 응답으로 발급됩니다.
+  change_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$change_body")" \
     || fail "첫 로그인 비밀번호 변경이 실패했습니다."
+  TOKEN="$(printf '%s' "$change_response" | json_get token)"
+  [ -n "$TOKEN" ] || fail "비밀번호 변경 응답에 새 토큰이 없습니다."
+  AUTH=(-H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json')
   restore_body="$(SMOKE_CUR="$SMOKE_TMP_PASS" SMOKE_NEW="$ADMIN_PASSWORD" python3 -c '
 import json, os
 print(json.dumps({"currentPassword": os.environ["SMOKE_CUR"], "newPassword": os.environ["SMOKE_NEW"]}))
 ')"
-  curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$restore_body" >/dev/null \
+  restore_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$restore_body")" \
     || fail "비밀번호 복원이 실패했습니다."
+  TOKEN="$(printf '%s' "$restore_response" | json_get token)"
+  [ -n "$TOKEN" ] || fail "비밀번호 복원 응답에 새 토큰이 없습니다."
+  AUTH=(-H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json')
 fi
 
 # 3. 대시보드 요약
@@ -123,7 +137,7 @@ curl -fsS --max-time 10 "${AUTH[@]}" "$GATEWAY_URL/api/dashboard/summary" >/dev/
 step "대시보드 요약 조회 확인"
 
 # 4. 스모크 전용 라우트와 클라이언트 생성
-suffix="$(date +%s)"
+suffix="$(date +%s)-$$"
 slug="smoke-$suffix"
 route_body="$(SMOKE_SLUG="$slug" SMOKE_UPSTREAM="$SMOKE_UPSTREAM_URL" python3 -c '
 import json, os
@@ -154,6 +168,16 @@ route_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" \
 ROUTE_ID="$(printf '%s' "$route_response" | json_get id)"
 [ -n "$ROUTE_ID" ] || fail "라우트 생성 응답에 id가 없습니다: $route_response"
 step "라우트 생성 확인 ($slug)"
+CLIENT_ID=""
+cleanup() {
+  if [ -n "$CLIENT_ID" ]; then
+    curl -fsS --max-time 10 -X DELETE "${AUTH[@]}" \
+      "$GATEWAY_URL/api/clients/$CLIENT_ID" >/dev/null 2>&1 || true
+  fi
+  curl -fsS --max-time 10 -X DELETE "${AUTH[@]}" \
+    "$GATEWAY_URL/api/routes/$ROUTE_ID" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 client_body="$(SMOKE_SLUG="$slug" SMOKE_SUFFIX="$suffix" python3 -c '
 import json, os
@@ -171,14 +195,6 @@ client_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" \
 CLIENT_ID="$(printf '%s' "$client_response" | json_get id)"
 [ -n "$CLIENT_ID" ] || fail "클라이언트 생성 응답에 id가 없습니다: $client_response"
 step "클라이언트 생성 확인"
-
-cleanup() {
-  curl -fsS --max-time 10 -X DELETE "${AUTH[@]}" \
-    "$GATEWAY_URL/api/clients/$CLIENT_ID" >/dev/null 2>&1 || true
-  curl -fsS --max-time 10 -X DELETE "${AUTH[@]}" \
-    "$GATEWAY_URL/api/routes/$ROUTE_ID" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
 
 # 5. API 키 발급
 key_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" \

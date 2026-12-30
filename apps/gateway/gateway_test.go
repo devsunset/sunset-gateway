@@ -587,7 +587,7 @@ func TestEncryptedResponseFieldAndGzip(t *testing.T) {
 	if big.headers.Get("Content-Encoding") != "gzip" {
 		t.Fatalf("response gzip expected: %v", big.headers)
 	}
-	gunzipped, err := gunzipBytes(big.body)
+	gunzipped, err := gunzipBytes(big.body, 32*1024*1024)
 	if err != nil || !strings.Contains(string(gunzipped), strings.Repeat("x", 100)) {
 		t.Fatalf("gunzip response: %v", err)
 	}

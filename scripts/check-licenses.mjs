@@ -3,9 +3,11 @@
 // 상용 판매·배포에 문제가 되는 라이선스가 섞이면 실패합니다.
 // 사용법: node scripts/check-licenses.mjs
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = process.cwd();
+// 실행 위치와 무관하게 저장소 루트를 기준으로 검사합니다.
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED = new Set([
   "MIT",
   "MIT-0",
@@ -59,6 +61,7 @@ function licenseOf(pkg) {
 }
 
 const found = new Map();
+const foundNames = new Set();
 
 // 1. package-lock.json 기준 (설치 여부와 무관하게 전체 의존성 확인)
 const lockPath = join(root, "package-lock.json");
@@ -67,7 +70,8 @@ if (existsSync(lockPath)) {
   for (const [path, entry] of Object.entries(lock.packages ?? {})) {
     if (!path || !entry || entry.dev === undefined && !path.includes("node_modules")) continue;
     const name = path.split("node_modules/").pop();
-    if (name && entry.license) found.set(name, entry.license);
+    // 같은 이름의 다른 버전이 서로를 가리지 않도록 경로를 키로 씁니다.
+    if (name && entry.license) { found.set(`${name} (${path})`, entry.license); foundNames.add(name); }
   }
 }
 
@@ -86,7 +90,7 @@ if (existsSync(modulesDir)) {
       try {
         const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
         const name = pkg.name ?? `${prefix}${entry.name}`;
-        if (!found.has(name)) found.set(name, licenseOf(pkg));
+        if (!foundNames.has(name)) { found.set(name, licenseOf(pkg)); foundNames.add(name); }
       } catch {
         // 깨진 package.json은 건너뜁니다. 설치 단계에서 이미 드러납니다.
       }
@@ -96,8 +100,8 @@ if (existsSync(modulesDir)) {
 }
 
 if (found.size === 0) {
-  console.log("라이선스 검사: 확인할 의존성이 없습니다(npm ci 후 다시 실행하십시오).");
-  process.exit(0);
+  console.error("라이선스 검사 실패: package-lock.json에서 의존성을 찾지 못했습니다.");
+  process.exit(1);
 }
 
 const violations = [];

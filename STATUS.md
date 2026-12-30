@@ -1,17 +1,20 @@
 # SUNSET GATEWAY 작업 원장
 
-최종 갱신: 2026-12-30 (KST)
+최종 갱신: 2026-12-31 (KST)
 
 ## 현재 단계
-7/7 완료 (CI 전체 통과 원격 확인)
+7/7 완료 후 4차 고도화(게이트웨이 코어 Go 교체) 완료, 설치·문서 전수 재감사 반영 중
+(통합 커밋·CI 통과 확인 전 초안)
 
 ## 완료
 - 1/7 기존 소스 전체 감사: 원본 3,342파일·206MB, 소스만 부분 체크아웃해 모듈·기능·보안 결함 확정 (docs/audit.md)
-- 2/7 아키텍처 확정: TypeScript 모노레포, 게이트웨이/콘솔/샘플/SDK, PostgreSQL·Redis·nginx, 포트 체계 (docs/architecture.md)
+- 2/7 아키텍처 확정: TypeScript 모노레포, 게이트웨이/콘솔/샘플/SDK,
+  PostgreSQL·Redis·nginx, 포트 체계 (docs/architecture.md)
 - 3/7 저장소 생성: devsunset/sunset-gateway 공개 저장소 생성 확인 (201), 토픽 등록, 작업본 ~/workspace/sunset-gateway 단일화
 
 ## 진행 중
-- 없음. 다음은 사용자 PC full-setup 실행 확인
+- 전수 재감사 통합: 설치·문서·배포 정의 정합성 수정 반영, 커밋·푸시와 CI 확인 대기
+- 다음은 사용자 PC full-setup 실행 확인
 
 ## 완료 추가
 - 4/7 전면 재구현: 게이트웨이·콘솔·샘플·SDK·배포·CI·문서 병렬 구현 완료
@@ -20,13 +23,15 @@
 
 ## 남은 것
 - 사용자 PC에서 full-setup 실행 확인, 실기기·Kubernetes 실클러스터 검증
-- Kotlin SDK 컴파일 검증, 외부 AI 실호출 검증(키 필요)
+- 외부 AI 실호출 검증(키 필요)
+- Kotlin SDK 본체는 Android 앱 빌드로 컴파일 검증됨. 예제 파일은 미포함
 
 ## 차단 요소
-- 로컬 환경에 Podman·Java가 없어 컨테이너 기동은 CI에서 검증한다. 로컬은 Node로 실스택(메모리 저장소 폴백)으로 검증한다.
+- 로컬 감사 환경에 Podman·Go·Helm·kubectl이 없어 컨테이너 기동과
+  Helm 렌더링은 CI에서 검증한다.
 
 ## 다음 보고 지점
-- 병렬 구현 통합 후 로컬 실스택 핵심 흐름(로그인→라우트 등록→게이트웨이 호출→로그→모니터링→파일) 실측 결과
+- 전수 재감사 통합 후 CI 전체 통과와 사용자 PC full-setup 실행 결과
 
 ## 고도화 기준 (사용자 추가 지시 2026-12-30)
 기존 소스를 그대로 옮기지 않는다. 구현 내용을 파악해 잘못된 부분은 고치고, 개선할 부분은 상용 제품 기준으로 고도화까지 한다.
@@ -42,7 +47,9 @@
 - 게이트웨이 당연 기능: 헬스체크, 서킷브레이커, 재시도, 타임아웃, rate limit, API 키/인증 정책, 요청 추적 ID, 메트릭, 감사 로그
 
 ## CI 결과
-- 원격 main c25ac3e 기준 CI 4개 잡 전체 통과: ShellCheck, 타입 검사·테스트·빌드·스캔, 컨테이너 이미지 빌드, compose 실스택 스모크(PostgreSQL·Redis 포함 전 서비스 healthy).
+- 원격 main c25ac3e 기준 CI 4개 잡 전체 통과: ShellCheck,
+  타입 검사·테스트·빌드·스캔, 컨테이너 이미지 빌드,
+  compose 실스택 스모크(PostgreSQL·Redis 포함 전 서비스 healthy).
 - 이 상태 문서 갱신 커밋은 문서 전용이라 CI를 건너뜁니다([skip ci]).
 
 ## 2차 고도화 (2026-12-30, 완료)
@@ -94,3 +101,22 @@
 - compose·Containerfile·Kubernetes·Helm·Quadlet·full-setup·CI에 클라이언트 테스트 앱 포함,
   콘솔 메뉴에서 클라이언트 테스트로 링크.
 - 미검증: Android 에뮬레이터/실기기 실행·화면 캡쳐, 사용자 PC full-setup.bat.
+
+## 4차 게이트웨이 코어 Go 교체 (2026-12-30)
+- 게이트웨이 코어를 Node(Fastify)에서 Go 단일 정적 바이너리로 재작성해 교체.
+  환경 변수·포트·API 계약은 유지하고 Node판 소스는 제거했다.
+- 같은 조건 실측: 처리량 2~4.8배, 부하 후 RSS 310MB → 28MB
+  (docs/performance.md의 Node vs Go 비교).
+- CI에 Go vet·테스트가 추가됐고, Android 빌드 잡을 포함해 5개 잡 구성이다.
+- 설치·문서 전수 재감사: full-setup 양쪽, compose·Quadlet·Kubernetes·
+  Helm·nginx 정의, 문서·README·사용설명서와 실제 동작(Go 코어, 클라이언트
+  테스트 웹/HTML/Android/CLI, 암호화 v2 경량화, 포트, 데모 흐름)을 대조해
+  낡은 내용과 배포 정의 불일치를 수정했다.
+  포트(콘솔 3200·클라이언트 테스트 3201·게이트웨이 8280·샘플 8281·nginx 8088),
+  환경 변수 이름, 이미지 이름이 배포 방식 간에 정합함을 확인했고,
+  YAML 문법 파싱, 비밀 스캔·옛 명칭 잔존 검사·라이선스 검사를 로컬에서 통과했다.
+  옛 명칭 잔존은 저장소 전체(docs/audit.md 포함) 0건이다.
+- 이 재감사 변경의 커밋·푸시와 CI 전체 통과는 아직 확인되지 않았다.
+  확인 전에는 완료로 보지 않는다.
+- 미검증: 사용자 PC full-setup.bat 실제 실행, Podman 풀스택 로컬 기동,
+  Kubernetes 실클러스터·Helm 설치·Quadlet systemd 기동, TLS 실적용.

@@ -16,23 +16,32 @@
 | `REDIS_URL` | Redis 접속 문자열. 없으면 메모리 폴백 | 없음 |
 | `JWT_SECRET` | 관리자 토큰 서명과 저장 키 암호화의 기준 비밀값 | 개발용 기본값(운영 필수 교체) |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 최초 관리자 부트스트랩 | `admin` / 없음(없으면 생성 안 함, 셋업 스크립트가 생성) |
-| `SEED_DEMO` | 샘플 라우트·데모 클라이언트 시드 여부 | `true` |
+| `SEED_DEMO` | 샘플 라우트·데모 클라이언트 시드 여부. `true`를 명시할 때만 시드(full-setup `.env`는 켜 둠) | `false` |
 | `SAMPLE_SERVICE_URL` | 샘플 서비스 주소(시드 라우트 업스트림) | `http://localhost:8281` |
-| `GATEWAY_PORT` / `CONSOLE_PORT` / `SAMPLE_PORT` | 각 앱 포트 | 8280 / 3200 / 8281 |
-| `GATEWAY_INTERNAL_URL` | 콘솔 서버가 관리자 API를 찾을 주소 | `http://localhost:8280` |
+| `GATEWAY_PORT` / `CONSOLE_PORT` / `CLIENT_TEST_PORT` / `SAMPLE_PORT` | 각 앱 포트(호스트 기준, compose 내부 포트는 고정) | 8280 / 3200 / 3201 / 8281 |
+| `NGINX_HOST_PORT` / `POSTGRES_HOST_PORT` / `REDIS_HOST_PORT` | compose 호스트 포트 | 8088 / 55432 / 56379 |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | compose·Quadlet PostgreSQL 초기 계정 | `sunset_gateway` / `sunset` / 없음(셋업 스크립트가 생성) |
+| `HOST` / `PORT` | 게이트웨이 바인딩 주소 / `GATEWAY_PORT` 없을 때의 포트 | `0.0.0.0` / 8280 |
+| `JWT_EXPIRES_IN` / `JWT_ISSUER` / `JWT_AUDIENCE` | 관리자 토큰 수명·발급자·대상 | `8h` / `sunset-gateway` / `sunset-gateway-console` |
+| `METRICS_TOKEN` | `/metrics` Bearer 토큰. 비우면 루프백에서만 허용 | 없음 |
+| `LOG_LEVEL` | 게이트웨이 로그 수준 | `info` |
+| `GATEWAY_INTERNAL_URL` | 콘솔·클라이언트 테스트 서버가 게이트웨이를 찾을 주소 | `http://localhost:8280` |
+| `NEXT_PUBLIC_GATEWAY_URL` / `NEXT_PUBLIC_CONSOLE_URL` / `NEXT_PUBLIC_CLIENT_TEST_URL` | 브라우저에 표시되는 주소(빌드 시점에 번들에 들어감) | `http://localhost:8280` / `http://localhost:3200` / `http://localhost:3201` |
 | `CORS_ORIGINS` | 관리자 API·게이트웨이 CORS 허용 오리진(쉼표 구분). 비우면 CORS 헤더를 붙이지 않음 | 없음 |
-| `TRUST_PROXY` | `true`면 `X-Forwarded-For`/`X-Forwarded-Proto`를 신뢰해 클라이언트 IP·프로토콜 판정에 사용. 신뢰할 수 있는 프록시(nginx/Ingress) 뒤에서만 켤 것 | `false` |
-| `BODY_LIMIT_BYTES` | 게이트웨이·관리자 API 요청 본문 상한(byte). 업로드 설정 `upload.maxBytes`와 nginx `client_max_body_size` 중 가장 작은 값이 실제 한계 | 구현 기본값(문서·배포 예제는 104857600) |
+| `TRUST_PROXY` | `true`, 홉 수, 신뢰 IP/CIDR 목록 중 하나. `X-Forwarded-For`/`X-Forwarded-Proto` 신뢰 범위이며 신뢰할 수 있는 프록시(nginx/Ingress) 뒤에서만 켤 것. compose·Quadlet 기본값은 `false`(게이트웨이 포트 직접 공개), Kubernetes·Helm은 `true`(Ingress 뒤 전제) | `false` |
+| `BODY_LIMIT_BYTES` | 게이트웨이·관리자 API 요청 본문 상한(byte). 멀티파트는 `upload.maxBytes`, 앞단 nginx `client_max_body_size`도 함께 적용돼 가장 작은 값이 실제 한계 | 코드 기본값 10485760(10MiB), 배포 예제는 104857600(100MiB) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry OTLP 트레이싱 수집 엔드포인트. 비우면 트레이싱 끔 | 없음 |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | OpenAI 호환 AI 엔드포인트(선택) | 없음 |
 | `UPLOAD_DIR` | 샘플 서비스 업로드 저장 경로 | `./data/uploads` |
+| `UPLOAD_MAX_BYTES` | 샘플 서비스 파일 1개당 최대 크기(byte) | 10485760(10MiB) |
 
 ## 관리자 API (게이트웨이 코어, `/api`)
 
 인증: `POST /api/auth/login {username,password}` →
 `{token, user:{id,username,displayName,roles}, permissions:[], mustChangePassword}`.
 이후 `Authorization: Bearer <token>`.
-`GET /api/auth/me`, `POST /api/auth/change-password {currentPassword,newPassword}`.
+`GET /api/auth/me`, `POST /api/auth/change-password {currentPassword,newPassword}`,
+`POST /api/auth/logout`.
 
 공통: 목록 응답 `{items,total,page,pageSize}`,
 오류 응답 `{error:{code,message}}`,
@@ -52,6 +61,7 @@
 | AI | `GET /api/ai/status`, `POST /api/ai/analyze`, `GET /api/ai/suggestions`, `POST /api/ai/suggestions/:id/approve`, `POST /api/ai/suggestions/:id/reject` | ai:view / ai:manage |
 | 감사 로그 | `GET /api/audit-logs` | logs:view |
 | 헬스 | `GET /health`, `GET /ready` (인증 없음) | - |
+| 메트릭 | `GET /metrics` | `METRICS_TOKEN` 또는 루프백 |
 
 ### 라우트 필드
 
@@ -59,7 +69,8 @@
 methods[], authRequired, sessionRequired, encryptionMode,
 requireEncryption(호환), rateLimitPerMinute, timeoutMs, retryCount,
 stripPrefix, enabled, tags[], headers{}, healthPath,
-cacheTtlSeconds, createdAt, updatedAt`
+cacheTtlSeconds, compressResponse, lastHealthStatus, lastHealthAt,
+createdAt, updatedAt`
 
 - `upstreams[]`: `{url, weight, enabled}` 목록입니다.
   여러 개면 가중 로드밸런싱으로 나눠 보내고,
@@ -111,8 +122,8 @@ API 키 발급 응답에서만 평문 `apiKey`를 한 번 반환합니다.
 
 설정 키: `gateway.defaultRateLimitPerMinute`,
 `gateway.circuitBreakerThreshold`, `gateway.circuitBreakerResetMs`,
-`log.retentionDays`, `upload.maxBytes`, `upload.allowedExtensions`,
-`ai.enabled`, `session.ttlMinutes`.
+`gateway.allowPrivateUpstream`, `log.retentionDays`, `upload.maxBytes`,
+`upload.allowedExtensions`, `ai.enabled`, `session.ttlMinutes`.
 설정 변경은 즉시 게이트웨이 동작에 반영돼야 합니다.
 
 ## 게이트웨이 호출 (`/gw`)
@@ -161,7 +172,7 @@ API 키 발급 응답에서만 평문 `apiKey`를 한 번 반환합니다.
   응답도 같은 방식으로 알립니다. 작은 본문에는 쓰지 않습니다
   ([performance.md](performance.md) 참고).
 - 키 캐시: 게이트웨이는 복호화한 클라이언트 키를 메모리에 캐시해
-  요청마다 decryptAtRest·importKey를 반복하지 않습니다.
+  요청마다 저장 키 복호화를 반복하지 않습니다.
   키 교체·폐기·클라이언트 비활성화 시 캐시를 무효화합니다.
 
 ### 필드 암호화
@@ -177,8 +188,9 @@ JSON 값 자리에 아래 객체를 넣습니다.
   암호화할 필드 경로는 `x-sunset-encrypted-fields: user.ssn,items[0].token` 헤더로 알립니다.
 - 게이트웨이는 업스트림 전달 전에 복호화해 원래 JSON 값으로 되돌립니다.
   복호화 실패는 400으로 거부하고, 어느 필드인지는 오류에 노출하지 않습니다.
-- 필드 암호화는 `encryptionMode`가 `optional`/`required`인 라우트에서만
-  처리합니다. `off` 라우트에서는 `$enc` 객체를 그대로 전달합니다.
+- 필드 암호화는 `encryptionMode`가 `optional`인 라우트에서 처리합니다.
+  `off` 라우트에서는 암호화 헤더와 함께 400으로 거부하고,
+  `required` 라우트에서는 본문 전체 암호화가 필요합니다.
 
 ### 본문 암호화 v1 (호환 유지, deprecated)
 
@@ -197,10 +209,11 @@ OpenTelemetry 트레이스로 내보냅니다(OTLP).
 
 ## 샘플 서비스
 
-- `GET /health`, `POST /auth/login {username,password}`(데모 계정),
-  `POST /auth/logout`, `GET /echo`, `GET/POST /items`,
-  `GET/PUT/DELETE /items/:id`, `POST /files` (멀티파트),
-  `GET /files`, `GET /files/:id/download`.
+- `GET /`, `GET /health`, `POST /auth/login {username,password}`(데모 계정),
+  `POST /auth/logout`, `GET /auth/me`, `GET/POST /echo`, `GET /events`(SSE),
+  `GET/POST /items`, `GET/PUT/DELETE /items/:id`, `POST /files` (멀티파트),
+  `GET /files`, `GET /files/:id`, `GET /files/:id/download`,
+  `DELETE /files/:id`.
 - 응답은 JSON, 오류는 `{error:{code,message}}`.
   데이터는 메모리와 업로드 디렉터리뿐입니다.
   재시작 시 초기화되는 데모임을 문서에 명시합니다.
@@ -208,8 +221,8 @@ OpenTelemetry 트레이스로 내보냅니다(OTLP).
 ## 콘솔
 
 - Next.js App Router. `/login`, `/`(대시보드), `/routes`, `/clients`,
-  `/logs`, `/monitoring`, `/users`, `/roles`, `/settings`, `/ai`,
-  `/playground`.
+  `/logs`(요청 로그), `/monitoring`, `/playground`, `/users`, `/roles`,
+  `/ai`, `/settings`. 클라이언트 테스트는 외부 링크(기본 3201)입니다.
 - 관리자 API는 Next rewrites로 `/api/*` →
   `GATEWAY_INTERNAL_URL/api/*`, 게이트웨이 호출은 `/gw/*` →
   `GATEWAY_INTERNAL_URL/gw/*`로 프록시해 브라우저는 같은 오리진만 봅니다.

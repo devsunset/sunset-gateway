@@ -40,6 +40,9 @@ func main() {
 
 func run() error {
 	cfg := loadConfig()
+	if err := validateRuntimeConfig(cfg); err != nil {
+		return err
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLogLevel(cfg.LogLevel),
 	})))
@@ -51,8 +54,9 @@ func run() error {
 	server := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		Handler:           app.handler(),
-		ReadHeaderTimeout: 30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 * 1024,
 		// 본문·SSE·WebSocket은 장시간 유지될 수 있어 전체 읽기/쓰기 타임아웃은 걸지 않습니다.
 	}
 	listener, err := net.Listen("tcp", server.Addr)

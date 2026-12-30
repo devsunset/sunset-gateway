@@ -186,6 +186,9 @@ func (a *App) registerLogRoutes(rt *router) {
 					return ""
 				}
 				text := stringify(value)
+				if len(text) > 0 && strings.ContainsRune("=+-@\t\r", rune(text[0])) {
+					text = "'" + text
+				}
 				if strings.ContainsAny(text, "\",\n\r") {
 					return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 				}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,35 @@ import (
 
 func (a *App) externalAIConfigured() bool {
 	return a.Config.AIBaseURL != "" && a.Config.AIAPIKey != "" && a.Config.AIModel != ""
+}
+
+// validateAIBaseURL은 외부 AI 주소가 https이거나 정확한 루프백 호스트의
+// http인지 검사합니다. 접두사 비교는 http://localhost.evil.example 같은
+// 호스트를 통과시켜 API 키를 외부로 보낼 수 있어 URL을 파싱해 비교합니다.
+// 반환값 allowPrivate는 다이얼 검사에 전달할 사설 허용 여부입니다.
+func validateAIBaseURL(raw string) (allowPrivate bool, err error) {
+	parsed, parseErr := url.Parse(strings.TrimSuffix(raw, "/"))
+	if parseErr != nil || parsed.Host == "" || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false, fmt.Errorf("외부 AI 주소 형식이 올바르지 않습니다")
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	switch parsed.Scheme {
+	case "https":
+		// 메타데이터·사설 주소로의 https 호출도 다이얼 단계에서 막습니다.
+		if addr, ok := hostIP(host); ok && ipBlocked(addr, false) {
+			return false, fmt.Errorf("외부 AI 주소가 차단된 주소입니다")
+		}
+		if host == "metadata.google.internal" {
+			return false, fmt.Errorf("외부 AI 주소가 차단된 주소입니다")
+		}
+		return false, nil
+	case "http":
+		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("외부 AI 주소는 https여야 합니다")
 }
 
 type suggestionDraft struct {
@@ -181,7 +211,12 @@ func (a *App) externalDrafts(ctx context.Context, logs []RequestLogDoc) ([]sugge
 		},
 	})
 	base := strings.TrimSuffix(a.Config.AIBaseURL, "/")
-	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	allowPrivate, err := validateAIBaseURL(base)
+	if err != nil {
+		return nil, err
+	}
+	reqCtx, cancel := context.WithTimeout(
+		withAllowPrivateUpstream(ctx, allowPrivate), 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
@@ -189,7 +224,19 @@ func (a *App) externalDrafts(ctx context.Context, logs []RequestLogDoc) ([]sugge
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+a.Config.AIAPIKey)
-	resp, err := a.HTTPClient.Do(req)
+	aiClient := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         a.dialUpstream,
+			TLSHandshakeTimeout: 10 * time.Second,
+			ForceAttemptHTTP2:   true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := aiClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +339,8 @@ func (a *App) analyze(ctx context.Context) (*analyzeResult, error) {
 	if a.Settings.Boolean(ctx, "ai.enabled") && a.externalAIConfigured() {
 		external, err := a.externalDrafts(ctx, logs)
 		if err != nil {
-			message := err.Error()
+			// 내부 주소·자격 증명이 담길 수 있는 원본 오류는 노출하지 않습니다.
+			message := "외부 AI 분석에 실패했습니다."
 			externalError = &message
 		} else {
 			for _, draft := range external {

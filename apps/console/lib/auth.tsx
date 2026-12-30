@@ -40,7 +40,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const next = { user, permissions, mustChangePassword }; setState(next); localStorage.setItem("sg-auth", JSON.stringify(next));
   }, []);
   const signOut = useCallback(() => { localStorage.removeItem("sg-token"); localStorage.removeItem("sg-auth"); setState({ user: null, permissions: [], mustChangePassword: false }); window.location.href = "/login"; }, []);
-  const clearMustChange = useCallback(() => { setState((prev) => { const next = { ...prev, mustChangePassword: false }; localStorage.setItem("sg-auth", JSON.stringify(next)); return next; }); }, []);
+  const clearMustChange = useCallback(() => {
+    setState((prev) => ({ ...prev, mustChangePassword: false }));
+    try { const raw = localStorage.getItem("sg-auth"); if (raw) { const parsed = JSON.parse(raw) as AuthState; parsed.mustChangePassword = false; localStorage.setItem("sg-auth", JSON.stringify(parsed)); } } catch { /* noop */ }
+  }, []);
   const can = useCallback((perm?: string) => !perm || state.permissions.includes(perm) || state.permissions.includes("*"), [state.permissions]);
 
   const value = useMemo<Ctx>(() => ({ ...state, ready, skin, lang, setSkin, setLang, signIn, signOut, clearMustChange, can }), [state, ready, skin, lang, setSkin, setLang, signIn, signOut, clearMustChange, can]);

@@ -42,7 +42,7 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 		})
 		_, _ = fmt.Fprintf(conn,
 			"HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-			status, message, len(body), body)
+			status, http.StatusText(status), len(body), body)
 		conn.Close()
 	}
 
@@ -55,6 +55,16 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 	rest := ""
 	if match[2] != "" {
 		rest = "/" + match[2]
+	}
+	// 업스트림 요청 라인에는 이스케이프된 경로만 넣어 CRLF·공백 주입을 막습니다.
+	escapedTrimmed := strings.TrimPrefix(r.URL.EscapedPath(), "/gw/")
+	escapedRest := ""
+	if index := strings.Index(escapedTrimmed, "/"); index >= 0 {
+		escapedRest = escapedTrimmed[index:]
+	}
+	if !validateEscapedPath(escapedRest) {
+		reject(400, "PATH_INVALID", "요청 경로가 올바르지 않습니다.")
+		return
 	}
 	trace := resolveTraceContext(r.Header.Get("Traceparent"))
 	ctx := r.Context()
@@ -80,6 +90,10 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 	}
 	if normalizeEncryptionMode(route) == "required" {
 		reject(400, "ENCRYPTION_REQUIRED", "암호화 필수 라우트는 WebSocket을 지원하지 않습니다.")
+		return
+	}
+	if len(route.Methods) > 0 && !contains(route.Methods, http.MethodGet) {
+		reject(405, "METHOD_NOT_ALLOWED", "허용되지 않은 메서드입니다.")
 		return
 	}
 
@@ -114,8 +128,39 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 			reject(401, "SESSION_REQUIRED", "세션 토큰이 필요합니다.")
 			return
 		}
-		if _, ok, err := a.Kv.Get(ctx, "session:"+sessionToken); err != nil || !ok {
+		stored, ok, err := a.Kv.Get(ctx, "session:"+sessionToken)
+		if err != nil || !ok {
 			reject(401, "SESSION_INVALID", "세션이 만료되었거나 올바르지 않습니다.")
+			return
+		}
+		var session struct {
+			ClientID string `json:"clientId"`
+		}
+		if err := json.Unmarshal([]byte(stored), &session); err != nil ||
+			client == nil || session.ClientID != client.ID {
+			reject(401, "SESSION_INVALID", "세션이 클라이언트와 일치하지 않습니다.")
+			return
+		}
+	}
+
+	// WebSocket도 일반 프록시와 같은 속도 제한을 적용합니다.
+	defaultLimit := clampSettingNumber(snapshot.Settings,
+		"gateway.defaultRateLimitPerMinute", 600, 1, 1000000)
+	routeLimit := float64(route.RateLimitPerMinute)
+	if routeLimit <= 0 {
+		routeLimit = defaultLimit
+	}
+	if err := a.checkRateLimit(ctx, "route:"+slug, routeLimit); err != nil {
+		reject(429, "RATE_LIMITED", "속도 제한을 초과했습니다. 잠시 후 다시 시도하십시오.")
+		return
+	}
+	if client != nil {
+		clientLimit := float64(client.RateLimitPerMinute)
+		if clientLimit <= 0 {
+			clientLimit = defaultLimit
+		}
+		if err := a.checkRateLimit(ctx, "client:"+client.ID, clientLimit); err != nil {
+			reject(429, "RATE_LIMITED", "속도 제한을 초과했습니다. 잠시 후 다시 시도하십시오.")
 			return
 		}
 	}
@@ -129,11 +174,15 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 	picked := selection.candidate
 	threshold := settingNumber(snapshot.Settings, "gateway.circuitBreakerThreshold", 5)
 	resetMs := settingNumber(snapshot.Settings, "gateway.circuitBreakerResetMs", 30000)
+	if !validateUpstreamPath(route.UpstreamPath) {
+		reject(502, "UPSTREAM_INVALID", "업스트림 경로가 올바르지 않습니다.")
+		return
+	}
 	upstreamPath := route.UpstreamPath
 	if route.StripPrefix {
-		upstreamPath += rest
+		upstreamPath += escapedRest
 	} else {
-		upstreamPath += "/" + slug + rest
+		upstreamPath += "/" + slug + escapedRest
 	}
 	if upstreamPath == "" {
 		upstreamPath = "/"
@@ -159,34 +208,57 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 		}
 	}
 	address := net.JoinHostPort(picked.base.Hostname(), port)
-	dialer := net.Dialer{Timeout: time.Duration(maxInt(route.TimeoutMs, 1000)) * time.Millisecond}
-	var upstreamConn net.Conn
-	if isTLS {
-		tlsDialer := &tls.Dialer{
-			NetDialer: &dialer,
-			Config:    &tls.Config{ServerName: picked.base.Hostname(), MinVersion: tls.VersionTLS12},
-		}
-		upstreamConn, err = tlsDialer.DialContext(ctx, "tcp", address)
-	} else {
-		upstreamConn, err = dialer.DialContext(ctx, "tcp", address)
-	}
+	dialCtx, dialCancel := context.WithTimeout(
+		withAllowPrivateUpstream(ctx, allowPrivate),
+		time.Duration(maxInt(route.TimeoutMs, 1000))*time.Millisecond)
+	rawConn, err := a.dialUpstream(dialCtx, "tcp", address)
+	dialCancel()
 	if err != nil {
 		a.recordCircuitFailure(picked.key, threshold, resetMs)
 		reject(502, "UPSTREAM_UNREACHABLE", "업스트림에 연결할 수 없습니다.")
 		return
+	}
+	var upstreamConn net.Conn = rawConn
+	if isTLS {
+		tlsConn := tls.Client(rawConn, &tls.Config{
+			ServerName: picked.base.Hostname(), MinVersion: tls.VersionTLS12,
+		})
+		_ = tlsConn.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			rawConn.Close()
+			a.recordCircuitFailure(picked.key, threshold, resetMs)
+			reject(502, "UPSTREAM_UNREACHABLE", "업스트림에 연결할 수 없습니다.")
+			return
+		}
+		_ = tlsConn.SetDeadline(time.Time{})
+		upstreamConn = tlsConn
 	}
 
 	var requestBuilder strings.Builder
 	fmt.Fprintf(&requestBuilder, "GET %s HTTP/1.1\r\nHost: %s\r\n", targetPath, picked.base.Host)
 	for name, values := range r.Header {
 		lower := strings.ToLower(name)
-		if lower == "host" || lower == "x-api-key" || lower == "x-session-token" {
+		if lower == "host" || lower == "x-api-key" || lower == "x-session-token" ||
+			strings.HasPrefix(lower, "x-sunset-") ||
+			strings.HasPrefix(lower, "x-forwarded-") ||
+			lower == "forwarded" || lower == "x-real-ip" {
 			continue
 		}
 		if lower == "authorization" && len(values) > 0 && strings.HasPrefix(values[0], "ApiKey ") {
 			continue
 		}
+		if lower == "cookie" {
+			values = stripGatewayCookie(values)
+		}
 		for _, value := range values {
+			if strings.ContainsAny(value, "\r\n") {
+				continue
+			}
+			fmt.Fprintf(&requestBuilder, "%s: %s\r\n", name, value)
+		}
+	}
+	for name, value := range route.Headers {
+		if validateCustomHeaders(map[string]string{name: value}) == nil {
 			fmt.Fprintf(&requestBuilder, "%s: %s\r\n", name, value)
 		}
 	}
@@ -194,6 +266,8 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 	if client != nil {
 		fmt.Fprintf(&requestBuilder, "x-sunset-client-app: %s\r\n", client.AppID)
 	}
+	fmt.Fprintf(&requestBuilder, "x-forwarded-for: %s\r\n", rc.ClientIP)
+	fmt.Fprintf(&requestBuilder, "x-forwarded-proto: %s\r\n", rc.Protocol)
 	fmt.Fprintf(&requestBuilder, "traceparent: %s\r\n\r\n", formatTraceparent(trace))
 	if _, err := io.WriteString(upstreamConn, requestBuilder.String()); err != nil {
 		upstreamConn.Close()
@@ -216,7 +290,10 @@ func (a *App) handleWebSocketUpgrade(w http.ResponseWriter, r *http.Request, rc 
 	// 업스트림 첫 응답으로 상태 코드를 기록합니다.
 	upstreamReader := bufio.NewReader(upstreamConn)
 	statusCode := 502
-	if statusLine, err := upstreamReader.ReadString('\n'); err == nil {
+	_ = upstreamConn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	statusLine, statusErr := upstreamReader.ReadString('\n')
+	_ = upstreamConn.SetReadDeadline(time.Time{})
+	if statusErr == nil {
 		var parsed int
 		if _, scanErr := fmt.Sscanf(statusLine, "HTTP/1.1 %d", &parsed); scanErr != nil {
 			_, _ = fmt.Sscanf(statusLine, "HTTP/1.0 %d", &parsed)

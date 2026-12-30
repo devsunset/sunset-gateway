@@ -35,17 +35,17 @@ report() {
 }
 
 # 1. 개인키 블록
-hits="$(printf '%s\n' "$FILES" | xargs grep -n -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' 2>/dev/null || true)"
+hits="$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -n -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' 2>/dev/null || true)"
 [ -n "$hits" ] && report "개인키 블록이 발견됐습니다." "$hits"
 
 # 2. 잘 알려진 토큰 형식 (GitHub, AWS, OpenAI 계열, Slack)
-hits="$(printf '%s\n' "$FILES" | xargs grep -n -E -- '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})' 2>/dev/null || true)"
+hits="$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -n -E -- '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})' 2>/dev/null || true)"
 [ -n "$hits" ] && report "토큰으로 보이는 문자열이 발견됐습니다." "$hits"
 
 # 3. 비밀 환경 변수에 실제 값으로 보이는 리터럴 대입
 #    허용: change-me, example, placeholder, ${...} 참조, process.env, 빈 값, 테스트용 표기
-hits="$(printf '%s\n' "$FILES" | xargs grep -n -E -- '(JWT_SECRET|ADMIN_PASSWORD|POSTGRES_PASSWORD|AI_API_KEY)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9+/=_-]{12,}' 2>/dev/null \
-  | grep -v -i -E 'change-me|example|placeholder|process\.env|\$\{|demo|test|smoke|ci-only|your-' || true)"
+hits="$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -n -E -- '(JWT_SECRET|ADMIN_PASSWORD|POSTGRES_PASSWORD|AI_API_KEY|METRICS_TOKEN)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9+/=_-]{12,}|postgres(ql)?://[^:/@[:space:]"'"'"']+:[A-Za-z0-9+/=_-]{12,}@' 2>/dev/null \
+  | grep -v -i -E 'change-me|example|placeholder|process\.env|\$\{|demo|test|smoke|ci-only|your-|reset-placeholder' || true)"
 [ -n "$hits" ] && report "비밀 환경 변수에 실제 값으로 보이는 리터럴이 있습니다. .env나 Secret으로 옮기십시오." "$hits"
 
 # 4. 인증서·키 파일 자체가 추적되는지

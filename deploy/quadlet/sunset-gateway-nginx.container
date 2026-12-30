@@ -8,8 +8,7 @@ ContainerName=sunset-gateway-nginx
 Image=docker.io/library/nginx:1.27-alpine
 Network=sunset-gateway.network
 # nginx.conf 경로는 설치 위치에 맞게 바꾸십시오. 저장소를 ~/sunset-gateway에 둔 기준입니다.
-# Quadlet 네트워크에서는 컨테이너 이름이 sunset-gateway-console / sunset-gateway-gateway이므로
-# deploy/nginx/nginx.conf의 upstream 호스트명을 그 이름으로 바꾼 사본을 쓰십시오(docs/deployment.md).
+# upstream 호스트명은 compose와 같은 컨테이너 이름이라 사본 수정이 필요 없습니다.
 PublishPort=8088:80
 Volume=%h/sunset-gateway/deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
 HealthCmd=wget -q -O /dev/null http://127.0.0.1/health

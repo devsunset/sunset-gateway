@@ -18,11 +18,13 @@ SUNSET GATEWAY 자체는 Apache License 2.0입니다([LICENSE](../LICENSE)).
 | Go | 게이트웨이 코어 언어·표준 라이브러리 | BSD-3-Clause |
 | pgx | PostgreSQL 드라이버 | MIT |
 | golang.org/x/crypto | bcrypt | BSD-3-Clause |
-| Next.js | 관리 콘솔 프레임워크 | MIT |
+| Next.js | 관리 콘솔·클라이언트 테스트 프레임워크 | MIT |
 | React | 콘솔 UI | MIT |
+| Fastify / @fastify/cors / @fastify/multipart | 샘플 서비스 | MIT |
+| Zod | 샘플 서비스 입력 검증 | MIT |
 | Chart.js | 모니터링 차트 | MIT |
 | lucide-react | 아이콘 | ISC |
-| OpenTelemetry (OTLP 트레이싱, 사용 시) | 트레이스 수집·전송 | Apache-2.0 |
+| OpenTelemetry 프로토콜(OTLP) | 트레이싱 형식. 게이트웨이는 표준 라이브러리로 직접 전송하며 별도 라이브러리를 쓰지 않습니다 | - |
 | lightningcss | CSS 처리(전이 의존성) | MPL-2.0 |
 | caniuse-lite | 브라우저 데이터(전이 의존성) | CC-BY-4.0 |
 | sharp / libvips 바이너리 | Next.js 이미지 최적화(선택적 전이 의존성) | Apache-2.0 및 LGPL-3.0-or-later |
@@ -35,7 +37,10 @@ sharp의 플랫폼별 선택적 바이너리(`@img/sharp-*`, LGPL)는 수정 없
 링크 라이브러리로 쓰는 경우에 한해 이름으로 한정한 예외로 허용하며,
 다른 LGPL 패키지는 검사에서 실패합니다.
 
-Kotlin SDK의 의존성은 SDK 빌드 파일이 기준이며, 같은 허용 원칙을 적용합니다.
+Kotlin SDK와 Android 앱의 의존성은 Gradle 빌드 파일이 기준이며,
+같은 허용 원칙을 적용합니다. 검사 스크립트는 npm 의존성만 검사하므로,
+Go 모듈(`apps/gateway/go.mod`)과 Android 의존성은 표와 빌드 파일로
+따로 확인하십시오.
 
 벤치마크·부하 도구(`scripts/bench.mjs`, `scripts/load-test.mjs`)와
 암호화 v2 프레이밍은 Node.js 표준 라이브러리(`node:crypto`, `node:zlib`)만
@@ -52,11 +57,14 @@ Kotlin SDK의 의존성은 SDK 빌드 파일이 기준이며, 같은 허용 원�
 | Redis 8 (Alpine) | 속도 제한·세션·캐시 | RSALv2 / SSPLv1 / AGPLv3 중 선택 (Redis Source Available License 계열) |
 | nginx 1.27 (Alpine) | 리버스 프록시 | BSD-2-Clause |
 | Node.js 26 (Alpine) | 앱 런타임 베이스 | MIT (Alpine Linux 구성 요소는 각 패키지 라이선스) |
+| Go 1.24 (Alpine, 빌드 전용) | 게이트웨이 빌드 | BSD-3-Clause |
+| Alpine 3.22 | 게이트웨이 런타임 베이스 | MIT 등 각 패키지 라이선스 |
 
 Redis 이미지는 애플리케이션 코드에 포함되지 않고 별도 컨테이너로 실행됩니다.
 라이선스 조건이 맞지 않는 환경에서는 Redis 프로토콜 호환 대체재
 (예: Valkey, BSD-3-Clause)로 교체할 수 있습니다. 교체 시
-`deploy/podman/compose.yaml`과 Kubernetes 매니페스트의 이미지 이름만 바꾸면 됩니다.
+compose·Quadlet·Kubernetes·Helm의 이미지 이름과 헬스 체크 명령
+(`redis-cli ping` 호환 여부)을 함께 확인하십시오.
 
 ## 검사 방법
 

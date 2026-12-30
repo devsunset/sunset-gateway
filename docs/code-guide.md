@@ -5,7 +5,7 @@
 
 ## 공통
 
-- 언어는 TypeScript, 모듈은 ESM을 기본으로 합니다.
+- 게이트웨이 코어는 Go, 그 외 앱·SDK는 TypeScript(ESM)를 기본으로 합니다.
 - 파일 하나는 책임 하나입니다. 핵심 로직을 거대한 단일 파일에 몰지 않습니다.
 - 이름은 역할을 드러내게 짓습니다. 줄임말보다 풀어 쓴 이름을 선호합니다.
 - 오류 응답은 어디서나 `{ error: { code, message } }` 형식입니다.
@@ -21,6 +21,7 @@
 ```text
 apps/gateway          게이트웨이 코어 + 관리자 API (Go)
 apps/console          관리 콘솔 (Next.js App Router)
+apps/client-test      웹 클라이언트 테스트 앱 (Next.js)
 apps/sample-service   샘플 업스트림
 sdk/typescript        TypeScript SDK
 sdk/kotlin            Kotlin SDK

@@ -4,6 +4,7 @@ namespace: sunset-gateway
 resources:
   - namespace.yaml
   - configmap.yaml
+  - nginx-configmap.yaml
   # secret.example.yaml은 예제이므로 포함하지 않습니다.
   # 실제 비밀값은 docs/deployment.md의 kubectl create secret 명령으로 만드십시오.
   - postgres.yaml
@@ -13,7 +14,7 @@ resources:
   - console.yaml
   - client-test.yaml
   - nginx.yaml
-  - ingress.yaml
+  # ingress.yaml은 도메인과 TLS Secret을 준비한 뒤 별도로 적용하십시오.
   - hpa.yaml
 labels:
   - pairs:

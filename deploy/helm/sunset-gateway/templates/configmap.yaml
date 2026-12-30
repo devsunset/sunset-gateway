@@ -1,3 +1,6 @@
+{{- if and (not .Values.redis.enabled) (not .Values.externalRedisUrl) }}
+{{- fail "redis.enabled=false이면 externalRedisUrl이 필요합니다." }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -15,12 +18,23 @@ data:
   GATEWAY_INTERNAL_URL: http://{{ include "sunset-gateway.fullname" . }}-gateway:{{ .Values.gateway.port }}
   REDIS_URL: {{ .Values.externalRedisUrl | default (printf "redis://%s-redis:6379" (include "sunset-gateway.fullname" .)) | quote }}
   UPLOAD_DIR: /data/uploads
+  UPLOAD_MAX_BYTES: "10485760"
+  LOG_LEVEL: info
+  JWT_EXPIRES_IN: 8h
   CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
   TRUST_PROXY: {{ .Values.config.trustProxy | quote }}
   BODY_LIMIT_BYTES: {{ .Values.config.bodyLimitBytes | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
   AI_BASE_URL: {{ .Values.config.aiBaseUrl | quote }}
   AI_MODEL: {{ .Values.config.aiModel | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sunset-gateway.fullname" . }}-nginx-config
+  labels:
+    {{- include "sunset-gateway.labels" . | nindent 4 }}
+data:
   nginx.conf: |
     user nginx;
     worker_processes auto;

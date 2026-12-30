@@ -3,7 +3,7 @@
 //
 // 1. 암호화 봉투 비교: v1 base64 JSON(호환·deprecated) vs v2 바이너리 프레이밍
 //    v2 프레임: [0x02][nonce 12바이트][ciphertext + GCM tag 16바이트]
-//    헤더: x-sunset-encrypted: v2, AAD로 라우트·메서드·경로를 바인딩합니다.
+//    헤더: x-sunset-encrypted: v2, AAD로 라우트 슬러그·클라이언트 appId를 바인딩합니다.
 // 2. AES-256-GCM vs ChaCha20-Poly1305
 // 3. 키 캐시 유무: 요청마다 decryptAtRest + WebCrypto importKey vs 캐시된 키 재사용
 // 4. compress-then-encrypt(gzip) 효과
@@ -128,10 +128,12 @@ function makePayload(size) {
     "sunset", "gateway", "route", "client", "session", "upstream",
     "payload", "invoice", "member", "order", "delivery", "notice",
   ];
-  const parts = ['{"items":['];
-  let length = parts[0].length;
+  const items = [];
   let id = 0;
-  while (length < size) {
+  // {"items":[...],"pad":"..."} 골격 길이를 빼고 항목을 채운 뒤,
+  // 남은 바이트만 pad로 정확히 맞춥니다(패드 반복이 본문을 지배하지 않게).
+  const skeleton = (list) => `{"items":[${list.join(",")}],"pad":""}`.length;
+  for (;;) {
     id += 1;
     const item = JSON.stringify({
       id,
@@ -143,20 +145,11 @@ function makePayload(size) {
       enabled: next() % 2 === 0,
       updatedAt: `2026-12-${String((next() % 28) + 1).padStart(2, "0")}T${String(next() % 24).padStart(2, "0")}:00:00.000Z`,
     });
-    parts.push(id > 1 ? `,${item}` : item);
-    length += item.length + 1;
+    if (skeleton([...items, item]) > size) break;
+    items.push(item);
   }
-  parts.push("]}");
-  let payload = parts.join("");
-  if (payload.length > size) {
-    // 잘린 JSON은 게이트웨이가 거부하므로, 유효한 JSON으로 정확히 맞춥니다.
-    const base = JSON.stringify({ items: [], pad: "" });
-    payload = JSON.stringify({ items: [], pad: "x".repeat(Math.max(0, size - base.length)) });
-  } else if (payload.length < size) {
-    const obj = JSON.parse(payload);
-    obj.pad = "x".repeat(size - payload.length - 9);
-    payload = JSON.stringify(obj);
-  }
+  const padLength = Math.max(0, size - skeleton(items));
+  const payload = `{"items":[${items.join(",")}],"pad":"${"x".repeat(padLength)}"}`;
   return Buffer.from(payload, "utf8");
 }
 
@@ -451,6 +444,7 @@ function httpRequest(agent, url, { method, headers, body }) {
         );
       },
     );
+    request.setTimeout(30000, () => request.destroy(new Error("요청 시간 초과(30초)")));
     request.on("error", reject);
     if (body) {
       request.setHeader("content-length", body.length);
@@ -583,20 +577,53 @@ export function printLoadResults(rows) {
 // CLI
 // ---------------------------------------------------------------------------
 
+const FLAG_OPTIONS = new Set(["quick", "json", "help"]);
+const VALUE_OPTIONS = new Set([
+  "sizes", "stack", "slug", "path", "modes", "concurrency", "requests",
+  "stack-sizes", "url", "api-key", "encryption-key", "app-id",
+]);
+
 export function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (!token.startsWith("--")) continue;
-    const name = token.slice(2);
-    if (name === "quick" || name === "json" || name === "help") {
+    if (!token.startsWith("--")) {
+      throw new Error(`알 수 없는 인자입니다: ${token} (--help 참고)`);
+    }
+    const eq = token.indexOf("=");
+    const name = eq >= 0 ? token.slice(2, eq) : token.slice(2);
+    if (FLAG_OPTIONS.has(name)) {
+      if (eq >= 0) throw new Error(`--${name} 옵션은 값을 받지 않습니다.`);
       args[name] = true;
+    } else if (VALUE_OPTIONS.has(name)) {
+      const value = eq >= 0 ? token.slice(eq + 1) : argv[i + 1];
+      if (value === undefined || (eq < 0 && value.startsWith("--"))) {
+        throw new Error(`--${name} 옵션에 값이 필요합니다.`);
+      }
+      if (eq < 0) i += 1;
+      args[name] = value;
     } else {
-      args[name] = argv[i + 1];
-      i += 1;
+      throw new Error(`알 수 없는 옵션입니다: --${name} (--help 참고)`);
     }
   }
   return args;
+}
+
+export function positiveInts(value, fallback, option) {
+  const list = parseList(value, null)?.map(Number) ?? fallback;
+  if (list.length === 0 || list.some((n) => !Number.isInteger(n) || n < 1)) {
+    throw new Error(`--${option} 값은 1 이상의 정수 목록이어야 합니다: ${value}`);
+  }
+  return list;
+}
+
+export function validateModes(modes) {
+  for (const mode of modes) {
+    if (!["plain", "v1", "v2"].includes(mode)) {
+      throw new Error(`알 수 없는 모드입니다: ${mode} (plain, v1, v2 중 하나)`);
+    }
+  }
+  return modes;
 }
 
 function parseList(value, fallback) {
@@ -619,12 +646,7 @@ async function main() {
     return;
   }
   const quick = Boolean(args.quick);
-  const sizes = parseList(args.sizes, null)?.map(Number) ?? [
-    1024,
-    16 * 1024,
-    256 * 1024,
-    1024 * 1024,
-  ];
+  const sizes = positiveInts(args.sizes, [1024, 16 * 1024, 256 * 1024, 1024 * 1024], "sizes");
   console.log(
     `# SUNSET GATEWAY 벤치마크 (Node ${process.version}, ${process.platform}/${process.arch})`,
   );
@@ -639,14 +661,10 @@ async function main() {
     const rawKey =
       process.env.BENCH_ENCRYPTION_KEY || args["encryption-key"] || "";
     const encryptionKey = rawKey ? Buffer.from(rawKey, "base64") : null;
-    const modes = parseList(args.modes, ["plain", "v1", "v2"]);
-    const concurrencies = parseList(args.concurrency, ["1", "10", "50"]).map(
-      Number,
-    );
-    const stackSizes = parseList(args["stack-sizes"], ["1024", "16384"]).map(
-      Number,
-    );
-    const requests = Number(args.requests || 300);
+    const modes = validateModes(parseList(args.modes, ["plain", "v1", "v2"]));
+    const concurrencies = positiveInts(args.concurrency, [1, 10, 50], "concurrency");
+    const stackSizes = positiveInts(args["stack-sizes"], [1024, 16384], "stack-sizes");
+    const requests = positiveInts(args.requests, [300], "requests")[0];
     console.log("");
     console.log(`## 실스택 부하 (${stackUrl})`);
     for (const mode of modes) {

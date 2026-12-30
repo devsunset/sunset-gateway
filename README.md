@@ -41,7 +41,7 @@ nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
 | --- | --- |
 | `apps/gateway` | 게이트웨이 코어(Go)와 관리자 API. `/gw/:slug/*` 호출 중계, 라우트·클라이언트·사용자·권한·로그·설정·AI 인사이트 관리 |
 | `apps/client-test` | 웹 클라이언트 테스트 앱(3201). 단말 시뮬레이터형 화면에서 전체 시나리오를 원클릭으로 실제 호출하고 요청·응답 원문과 홉 추적을 봅니다 |
-| `apps/console` | 관리 콘솔. 대시보드, 라우트, 클라이언트, 로그, 모니터링, 사용자·역할·권한, 설정, AI 인사이트, 플레이그라운드 |
+| `apps/console` | 관리 콘솔. 대시보드, 라우트, 클라이언트, 요청 로그, 모니터링, 플레이그라운드, 클라이언트 테스트 링크, 사용자, 역할·권한, AI 인사이트, 설정 |
 | `apps/sample-service` | 샘플 업스트림. 로그인, CRUD, 파일 업로드/다운로드, 에코로 설치 직후 한 바퀴 흐름 증명 |
 | `sdk/typescript`, `sdk/kotlin` | 클라이언트 SDK. API 키, 세션, 본문 암호화 지원 |
 | `deploy/` | Podman compose, Kubernetes, Helm, Quadlet, nginx 배포 정의 |
@@ -87,9 +87,11 @@ cd sunset-gateway
 
 2. 콘솔(http://localhost:3200)에 관리자 계정으로 로그인합니다.
    **플레이그라운드**에서 시드된 샘플 라우트를 골라 호출해 봅니다.
-   데모 클라이언트 키 `sg_demo_local_only_change_me`는 로컬 데모 전용이며, 운영에서는 데모 클라이언트를 삭제하고 새 클라이언트를 만들어
-   키를 발급해 쓰십시오.
-3. **로그**에서 방금 호출의 상태·소요 시간·클라이언트 메타를 확인합니다.
+   데모 클라이언트 키 `sg_demo_local_only_change_me`는 로컬 데모 전용입니다.
+   운영에서는 `SEED_DEMO=false`로 바꿔 재시작한 뒤 데모 클라이언트를 삭제하고,
+   새 클라이언트를 만들어 키를 발급해 쓰십시오.
+   시드가 켜진 채 삭제만 하면 재시작 때 데모 클라이언트가 다시 생깁니다.
+3. **요청 로그**에서 방금 호출의 상태·소요 시간·클라이언트 메타를 확인합니다.
 4. **모니터링**에서 시간대별 호출량과 OS·전송 방식·암호화 여부 집계를 봅니다.
 5. **라우트**에서 내 서비스 주소를 등록하고, **클라이언트**에서 API 키를 발급하면
    바로 `GET /gw/<슬러그>/...` 형태로 호출할 수 있습니다.
@@ -122,7 +124,7 @@ cd sunset-gateway
   허용 라우트 제한, 클라이언트별 속도 제한, 본문 암호화 키
 - **게이트웨이 호출**: 일반·멀티파트 업로드·다운로드·SSE/WebSocket 중계,
   쿼리·헤더·본문 전달, 세션 토큰 발급과 만료 연장, 응답 gzip,
-  선택적 본문 암호화 v2(바이너리 프레이밍, AAD 바인딩, 응답·필드 암호화,
+  선택적 본문 암호화 v2(바이너리 프레이밍, 라우트·앱 ID AAD 바인딩, 응답·필드 암호화,
   compress-then-encrypt), 429와 `retry-after`.
   v1 base64 JSON은 호환 유지·deprecated
 - **로그·모니터링**: 모든 호출 기록(라우트, 클라이언트, 상태, 소요 시간,
@@ -207,16 +209,21 @@ npm test
 npm run build
 ```
 
-환경 변수는 [.env.example](.env.example)을 참고하십시오.
+환경 변수는 [.env.example](.env.example)과
+[docs/contracts.md](docs/contracts.md)의 환경 변수 표를 참고하십시오.
 관리자 계정을 만들려면 `ADMIN_USERNAME`과 `ADMIN_PASSWORD`를 지정해
 게이트웨이를 처음 실행하면 됩니다.
+개발 모드에서 콘솔까지 쓰려면 샘플 서비스도 함께 띄우고,
+`SEED_DEMO=true`를 명시해야 샘플 라우트와 데모 클라이언트가 시드됩니다
+(full-setup이 만드는 `.env`에는 켜져 있습니다).
 
 ## 문서
 
 - [docs/client-test.md](docs/client-test.md) — 클라이언트 테스트 가이드(웹 앱·HTML·Android·CLI)
 - [docs/guide.md](docs/guide.md) — 콘솔 사용설명서(메뉴별 사용법)
 - [docs/api.md](docs/api.md) — 관리자 API, 게이트웨이 호출, 암호화, 세션
-- [docs/deployment.md](docs/deployment.md) — Podman/Kubernetes/Quadlet 배포와 운영
+- [docs/deployment.md](docs/deployment.md) — Podman/Quadlet/Kubernetes/Helm 배포와 운영
+- [docs/audit.md](docs/audit.md) — 기존 프로젝트 감사 요약
 - [docs/architecture.md](docs/architecture.md) — 아키텍처와 기술 선택
 - [docs/contracts.md](docs/contracts.md) — 모듈 간 계약(개발 기준)
 - [docs/security.md](docs/security.md) — 위협 모델, 보안 정책과 운영 수칙

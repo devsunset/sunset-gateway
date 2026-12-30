@@ -45,6 +45,54 @@ var idempotentMethods = map[string]bool{
 var textualContentRe = regexp.MustCompile(
 	`^(text/|application/(json|xml|javascript|x-www-form-urlencoded)|image/svg)`)
 
+// validateEscapedPath는 인코딩된 경로 탈출(.., %2f, %5c, 이중 인코딩, //)을 거부합니다.
+func validateEscapedPath(escaped string) bool {
+	if strings.ContainsAny(escaped, "\\ \t\r\n") {
+		return false
+	}
+	segments := strings.Split(escaped, "/")
+	for i, segment := range segments {
+		if segment == "" {
+			// 선행/후행 슬래시만 허용하고 연속 슬래시(//)는 거부합니다.
+			if i != 0 && i != len(segments)-1 {
+				return false
+			}
+			continue
+		}
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || decoded == "." || decoded == ".." ||
+			strings.HasPrefix(decoded, "..;") || strings.HasPrefix(decoded, ".;") ||
+			strings.ContainsAny(decoded, "/\\") {
+			return false
+		}
+		for _, r := range decoded {
+			if r < 0x20 || r == 0x7f {
+				return false
+			}
+		}
+		lower := strings.ToLower(decoded)
+		if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") ||
+			strings.Contains(lower, "%5c") {
+			return false
+		}
+	}
+	return true
+}
+
+// validateUpstreamPath는 라우트 upstreamPath/healthPath의 탈출·주입을 거부합니다.
+func validateUpstreamPath(path string) bool {
+	if strings.ContainsAny(path, "?#") {
+		return false
+	}
+	// 저장된 경로는 이스케이프 형태일 수 있어 같은 규칙으로 검사합니다.
+	escaped := path
+	if decoded, err := url.PathUnescape(path); err == nil && decoded != path {
+		// %2e%2e 같은 인코딩 탈출은 validateEscapedPath가 잡습니다.
+		_ = decoded
+	}
+	return validateEscapedPath(escaped)
+}
+
 func extractAPIKey(r *http.Request) string {
 	if direct := strings.TrimSpace(r.Header.Get("X-Api-Key")); direct != "" {
 		return direct
@@ -107,13 +155,28 @@ func (a *App) checkRateLimit(ctx context.Context, scope string, limit float64) e
 	if limit <= 0 {
 		return nil
 	}
-	windowStart := time.Now().UnixMilli() / 60000
+	nowMs := time.Now().UnixMilli()
+	windowStart := nowMs / 60000
 	key := fmt.Sprintf("rl:%s:%d", scope, windowStart)
-	count, err := a.Kv.Increment(ctx, key, 70)
+	count, err := a.Kv.Increment(ctx, key, 130)
 	if err != nil {
-		return nil // 속도 제한 저장소 장애 시 가용성을 우선합니다.
+		if a.Kv.Kind() == "redis" {
+			// 공유 저장소 장애 시 제한 없는 통과를 허용하지 않습니다.
+			return &ApiError{Status: 503, Code: "RATE_LIMIT_UNAVAILABLE",
+				Message: "속도 제한 서비스를 일시적으로 사용할 수 없습니다.", RetryAfter: 5}
+		}
+		return nil
 	}
-	if float64(count) > limit {
+	// 고정 윈도우 경계에서 2배 버스트가 나지 않도록 이전 윈도우를 가중 반영합니다.
+	effective := float64(count)
+	if raw, ok, getErr := a.Kv.Get(ctx,
+		fmt.Sprintf("rl:%s:%d", scope, windowStart-1)); getErr == nil && ok {
+		if prev, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil {
+			elapsedFraction := float64(nowMs%60000) / 60000
+			effective += prev * (1 - elapsedFraction)
+		}
+	}
+	if effective > limit {
 		retryAfter := 60 - int((time.Now().UnixMilli()%60000)/1000)
 		if retryAfter < 1 {
 			retryAfter = 1
@@ -402,27 +465,42 @@ func (l *limitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// bufferedLimit: 암호화·압축처럼 메모리에 올려야 하는 본문의 상한입니다.
+// 스트리밍 본문 상한(BodyLimitBytes)이 커도 버퍼링은 이 값을 넘지 않습니다.
+func (a *App) bufferedLimit() int64 {
+	if a.Config.BodyLimitBytes > 32*1024*1024 {
+		return 32 * 1024 * 1024
+	}
+	return a.Config.BodyLimitBytes
+}
+
 func (a *App) readBufferedBody(r *http.Request) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, a.Config.BodyLimitBytes+1))
+	limit := a.bufferedLimit()
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(body)) > a.Config.BodyLimitBytes {
+	if int64(len(body)) > limit {
 		return nil, &ApiError{Status: 413, Code: "BODY_TOO_LARGE",
 			Message: "본문 용량 제한을 초과했습니다."}
 	}
 	return body, nil
 }
 
-const maxGunzipBytes = 100 * 1024 * 1024
-
-func gunzipBytes(data []byte) ([]byte, error) {
+func gunzipBytes(data []byte, limit int64) ([]byte, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	defer reader.Close()
-	return io.ReadAll(io.LimitReader(reader, maxGunzipBytes+1))
+	out, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > limit {
+		return nil, errBodyTooLarge
+	}
+	return out, nil
 }
 
 func isMultipartRequest(r *http.Request) bool {
@@ -431,7 +509,8 @@ func isMultipartRequest(r *http.Request) bool {
 }
 
 func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBody, error) {
-	maxBytes := int64(settingNumber(snapshot.Settings, "upload.maxBytes", 10*1024*1024))
+	maxBytes := int64(clampSettingNumber(snapshot.Settings,
+		"upload.maxBytes", 10*1024*1024, 1, 1024*1024*1024))
 	allowed := settingStringList(snapshot.Settings, "upload.allowedExtensions")
 	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || params["boundary"] == "" {
@@ -443,7 +522,7 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 		if parts := strings.Split(filename, "."); len(parts) > 0 {
 			ext = strings.ToLower(parts[len(parts)-1])
 		}
-		if len(allowed) > 0 && !contains(allowed, ext) {
+		if len(allowed) == 0 || !contains(allowed, ext) {
 			return &ApiError{Status: 400, Code: "UPLOAD_EXTENSION_NOT_ALLOWED",
 				Message: "허용되지 않은 파일 확장자입니다: ." + ext}
 		}
@@ -470,13 +549,30 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 	}
 	pipeReader, pipeWriter := io.Pipe()
 	prepared.reader = pipeReader
+	// 클라이언트 연결이 끊기면 파이프를 닫아 고루틴이 남지 않게 합니다.
+	go func() {
+		<-r.Context().Done()
+		_ = pipeReader.CloseWithError(r.Context().Err())
+	}()
 	go func() {
 		writer := multipart.NewWriter(pipeWriter)
 		_ = writer.SetBoundary(boundary)
 		var total int64
 		fileCount := 0
+		partCount := 0
 		part := first
+		sanitizeName := func(name string) string {
+			return strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_").Replace(name)
+		}
 		for part != nil {
+			partCount++
+			if partCount > 100 {
+				apiErr := &ApiError{Status: 400, Code: "UPLOAD_TOO_MANY_PARTS",
+					Message: "멀티파트 파트가 너무 많습니다."}
+				prepared.validationError = apiErr
+				_ = pipeWriter.CloseWithError(apiErr)
+				return
+			}
 			filename := part.FileName()
 			header := textproto.MIMEHeader{}
 			if filename != "" {
@@ -493,44 +589,45 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 					_ = pipeWriter.CloseWithError(err)
 					return
 				}
-				safeName := strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_").Replace(filename)
+				// 경로 탈출 파일명은 베이스 이름만 남깁니다.
+				baseName := filename
+				if idx := strings.LastIndexAny(baseName, "/\\"); idx >= 0 {
+					baseName = baseName[idx+1:]
+				}
+				if baseName == "" || baseName == "." || baseName == ".." {
+					baseName = "upload"
+				}
 				header.Set("Content-Disposition",
-					fmt.Sprintf(`form-data; name="%s"; filename="%s"`, part.FormName(), safeName))
+					fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
+						sanitizeName(part.FormName()), sanitizeName(baseName)))
 				contentType := part.Header.Get("Content-Type")
-				if contentType == "" {
+				if contentType == "" || strings.ContainsAny(contentType, "\r\n") {
 					contentType = "application/octet-stream"
 				}
 				header.Set("Content-Type", contentType)
 			} else {
 				header.Set("Content-Disposition",
-					fmt.Sprintf(`form-data; name="%s"`, part.FormName()))
+					fmt.Sprintf(`form-data; name="%s"`, sanitizeName(part.FormName())))
 			}
 			partWriter, err := writer.CreatePart(header)
 			if err != nil {
 				_ = pipeWriter.CloseWithError(err)
 				return
 			}
-			if filename != "" {
-				// 파일 전체를 메모리에 올리지 않고 청크 단위로 중계하며 용량을 검사합니다.
-				remaining := maxBytes - total
-				written, copyErr := io.Copy(partWriter, io.LimitReader(part, remaining+1))
-				total += written
-				if total > maxBytes {
-					apiErr := &ApiError{Status: 413, Code: "UPLOAD_TOO_LARGE",
-						Message: "업로드 용량 제한을 초과했습니다."}
-					prepared.validationError = apiErr
-					_ = pipeWriter.CloseWithError(apiErr)
-					return
-				}
-				if copyErr != nil {
-					_ = pipeWriter.CloseWithError(copyErr)
-					return
-				}
-			} else {
-				if _, err := io.Copy(partWriter, part); err != nil {
-					_ = pipeWriter.CloseWithError(err)
-					return
-				}
+			// 파일·텍스트 필드 모두 전체 용량 제한에 포함합니다.
+			remaining := maxBytes - total
+			written, copyErr := io.Copy(partWriter, io.LimitReader(part, remaining+1))
+			total += written
+			if total > maxBytes {
+				apiErr := &ApiError{Status: 413, Code: "UPLOAD_TOO_LARGE",
+					Message: "업로드 용량 제한을 초과했습니다."}
+				prepared.validationError = apiErr
+				_ = pipeWriter.CloseWithError(apiErr)
+				return
+			}
+			if copyErr != nil {
+				_ = pipeWriter.CloseWithError(copyErr)
+				return
 			}
 			part, err = reader.NextPart()
 			if err == io.EOF {
@@ -561,6 +658,24 @@ func (a *App) prepareBody(
 	for _, field := range strings.Split(fieldsHeader, ",") {
 		if field = strings.TrimSpace(field); field != "" {
 			fields = append(fields, field)
+		}
+	}
+	if len(fields) > 64 {
+		return nil, &ApiError{Status: 400, Code: "ENCRYPTED_FIELD_INVALID",
+			Message: "암호화 필드가 너무 많습니다."}
+	}
+	for _, field := range fields {
+		segments := strings.Split(field, ".")
+		if len(segments) > 16 {
+			return nil, &ApiError{Status: 400, Code: "ENCRYPTED_FIELD_INVALID",
+				Message: "암호화 필드 경로가 너무 깊습니다."}
+		}
+		for _, segment := range segments {
+			if segment == "__proto__" || segment == "constructor" ||
+				segment == "prototype" || len(segment) > 128 {
+				return nil, &ApiError{Status: 400, Code: "ENCRYPTED_FIELD_INVALID",
+					Message: "암호화 필드 경로가 올바르지 않습니다."}
+			}
 		}
 	}
 	version := "none"
@@ -658,8 +773,8 @@ func (a *App) prepareBody(
 		}
 		// 압축 순서: compress-then-encrypt이므로 복호화 후 gunzip합니다.
 		if gzipRequest {
-			plaintext, err = gunzipBytes(plaintext)
-			if err != nil || len(plaintext) > maxGunzipBytes {
+			plaintext, err = gunzipBytes(plaintext, a.bufferedLimit())
+			if err != nil {
 				return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
 					Message: "gzip 본문을 해제할 수 없습니다."}
 			}
@@ -679,6 +794,10 @@ func (a *App) prepareBody(
 		key, err := a.clientKeyOrThrow(client)
 		if err != nil {
 			return nil, err
+		}
+		if err := rejectDuplicateJSONKeys(raw); err != nil {
+			return nil, &ApiError{Status: 400, Code: "ENCRYPTED_FIELD_INVALID",
+				Message: "필드 암호화 본문 형식이 올바르지 않습니다."}
 		}
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
@@ -702,8 +821,8 @@ func (a *App) prepareBody(
 	}
 
 	// gzip 평문 요청
-	plaintext, err := gunzipBytes(raw)
-	if err != nil || len(plaintext) > maxGunzipBytes {
+	plaintext, err := gunzipBytes(raw, a.bufferedLimit())
+	if err != nil {
 		return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
 			Message: "gzip 본문을 해제할 수 없습니다."}
 	}
@@ -722,6 +841,29 @@ func clientAppID(client *ClientDoc) string {
 	return client.AppID
 }
 
+// stripGatewayCookie는 게이트웨이 관리자 세션 쿠키(sunset_token)를 제거합니다.
+// 업스트림 운영자에게 관리자 JWT가 넘어가면 안 되므로, 클라이언트 앱의
+// 다른 쿠키는 그대로 두고 이 쿠키만 골라냅니다.
+func stripGatewayCookie(values []string) []string {
+	var out []string
+	for _, value := range values {
+		var kept []string
+		for _, pair := range strings.Split(value, ";") {
+			name, _, _ := strings.Cut(strings.TrimSpace(pair), "=")
+			if strings.EqualFold(name, "sunset_token") {
+				continue
+			}
+			if strings.TrimSpace(pair) != "" {
+				kept = append(kept, strings.TrimSpace(pair))
+			}
+		}
+		if len(kept) > 0 {
+			out = append(out, strings.Join(kept, "; "))
+		}
+	}
+	return out
+}
+
 func (a *App) buildUpstreamHeaders(
 	r *http.Request, rc *requestContext, route *RouteDoc, client *ClientDoc,
 	prepared *preparedBody, trace traceContext,
@@ -729,11 +871,20 @@ func (a *App) buildUpstreamHeaders(
 	headers := http.Header{}
 	for name, values := range r.Header {
 		lower := strings.ToLower(name)
-		if hopByHopHeaders[lower] || lower == "content-type" {
+		if hopByHopHeaders[lower] || lower == "content-type" ||
+			strings.HasPrefix(lower, "x-sunset-") ||
+			strings.HasPrefix(lower, "x-forwarded-") ||
+			lower == "forwarded" || lower == "x-real-ip" {
 			continue
 		}
 		if lower == "authorization" && len(values) > 0 && strings.HasPrefix(values[0], "ApiKey ") {
 			continue
+		}
+		if lower == "cookie" {
+			values = stripGatewayCookie(values)
+			if len(values) == 0 {
+				continue
+			}
 		}
 		headers[http.CanonicalHeaderKey(name)] = append([]string{}, values...)
 	}
@@ -741,7 +892,8 @@ func (a *App) buildUpstreamHeaders(
 		headers.Set("Content-Type", prepared.contentType)
 	}
 	for name, value := range route.Headers {
-		if forbiddenCustomHeader(map[string]string{name: value}) != "" {
+		// 구 DB에 남은 CRLF 포함 헤더도 업스트림으로 보내지 않습니다.
+		if validateCustomHeaders(map[string]string{name: value}) != nil {
 			continue
 		}
 		headers.Set(name, value)
@@ -760,20 +912,42 @@ func (a *App) buildUpstreamHeaders(
 	return headers
 }
 
+func sanitizeLogValue(value string, maxLen int) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, value)
+	if len([]rune(cleaned)) > maxLen {
+		cleaned = string([]rune(cleaned)[:maxLen])
+	}
+	return cleaned
+}
+
+func sanitizeLogPtr(value *string, maxLen int) *string {
+	if value == nil {
+		return nil
+	}
+	cleaned := sanitizeLogValue(*value, maxLen)
+	return &cleaned
+}
+
 func baseLog(r *http.Request, rc *requestContext, slug, path string, trace traceContext) RequestLogDoc {
 	cacheHit := false
 	return RequestLogDoc{
 		ID: newID(), RequestID: rc.RequestID, CreatedAt: nowIso(),
-		RouteSlug: slug, Method: strings.ToUpper(r.Method), Path: path,
+		RouteSlug: sanitizeLogValue(slug, 128), Method: strings.ToUpper(r.Method),
+		Path:         sanitizeLogValue(path, 2048),
 		TransferType: "general", EncryptionVersion: "none",
 		TraceID: &trace.TraceID, CacheHit: &cacheHit,
 		Protocol:         rc.Protocol,
-		ClientApp:        headerPtr(r, "X-Client-App"),
-		ClientAppVersion: headerPtr(r, "X-Client-App-Version"),
-		ClientOS:         headerPtr(r, "X-Client-Os"),
-		ClientOSVersion:  headerPtr(r, "X-Client-Os-Version"),
-		ClientDevice:     headerPtr(r, "X-Client-Device"),
-		IP:               rc.ClientIP, UserAgent: headerPtr(r, "User-Agent"),
+		ClientApp:        sanitizeLogPtr(headerPtr(r, "X-Client-App"), 128),
+		ClientAppVersion: sanitizeLogPtr(headerPtr(r, "X-Client-App-Version"), 64),
+		ClientOS:         sanitizeLogPtr(headerPtr(r, "X-Client-Os"), 64),
+		ClientOSVersion:  sanitizeLogPtr(headerPtr(r, "X-Client-Os-Version"), 64),
+		ClientDevice:     sanitizeLogPtr(headerPtr(r, "X-Client-Device"), 128),
+		IP:               rc.ClientIP, UserAgent: sanitizeLogPtr(headerPtr(r, "User-Agent"), 512),
 	}
 }
 
@@ -793,7 +967,10 @@ func (a *App) handleCreateSession(w http.ResponseWriter, r *http.Request, rc *re
 		return &ApiError{Status: 401, Code: "API_KEY_INVALID",
 			Message: "API 키가 올바르지 않거나 클라이언트가 비활성화되었습니다."}
 	}
-	ttlMinutes := settingNumber(snapshot.Settings, "session.ttlMinutes", 30)
+	if err := a.checkRateLimit(ctx, "session:"+client.ID, 120); err != nil {
+		return err
+	}
+	ttlMinutes := clampSettingNumber(snapshot.Settings, "session.ttlMinutes", 30, 1, 10080)
 	random := make([]byte, 24)
 	if _, err := rand.Read(random); err != nil {
 		return err
@@ -875,6 +1052,10 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 			Message: "게이트웨이 내부 오류가 발생했습니다."})
 	}
 
+	if !validateEscapedPath(escapedRest) {
+		return fail(&ApiError{Status: 400, Code: "PATH_INVALID",
+			Message: "요청 경로가 올바르지 않습니다."})
+	}
 	ctx := r.Context()
 	snapshot, err := a.Snapshot.Get(ctx)
 	if err != nil {
@@ -895,7 +1076,7 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 		return fail(&ApiError{Status: 503, Code: "ROUTE_DISABLED", Message: "라우트가 비활성화되어 있습니다."})
 	}
 	method := strings.ToUpper(r.Method)
-	if len(route.Methods) > 0 && !contains(route.Methods, method) {
+	if len(route.Methods) == 0 || !contains(route.Methods, method) {
 		return fail(&ApiError{Status: 405, Code: "METHOD_NOT_ALLOWED", Message: "허용되지 않은 메서드입니다."})
 	}
 	if !isMultipartRequest(r) && r.ContentLength > a.Config.BodyLimitBytes {
@@ -943,16 +1124,17 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 		if err := json.Unmarshal([]byte(stored), &session); err != nil {
 			return failErr(err)
 		}
-		if client != nil && session.ClientID != client.ID {
+		if client == nil || session.ClientID != client.ID {
 			return fail(&ApiError{Status: 401, Code: "SESSION_INVALID",
 				Message: "세션이 클라이언트와 일치하지 않습니다."})
 		}
-		ttlMinutes := settingNumber(snapshot.Settings, "session.ttlMinutes", 30)
+		ttlMinutes := clampSettingNumber(snapshot.Settings, "session.ttlMinutes", 30, 1, 10080)
 		_ = a.Kv.Set(ctx, "session:"+sessionToken, stored, ttlMinutes*60)
 	}
 
 	// 속도 제한(라우트별 + 클라이언트별)
-	defaultLimit := settingNumber(snapshot.Settings, "gateway.defaultRateLimitPerMinute", 600)
+	defaultLimit := clampSettingNumber(snapshot.Settings,
+		"gateway.defaultRateLimitPerMinute", 600, 1, 1000000)
 	routeLimit := float64(route.RateLimitPerMinute)
 	if routeLimit <= 0 {
 		routeLimit = defaultLimit
@@ -990,12 +1172,18 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 	if route.CacheTTLSeconds != nil && *route.CacheTTLSeconds > 0 {
 		cacheTTL = *route.CacheTTLSeconds
 	}
-	cacheable := method == "GET" && cacheTTL > 0 && !wantEncryptedResponse
+	hasCredentialHeader := r.Header.Get("Authorization") != "" ||
+		r.Header.Get("Cookie") != "" || r.Header.Get("X-Session-Token") != ""
+	requestCacheControl := strings.ToLower(r.Header.Get("Cache-Control"))
+	cacheable := method == "GET" && cacheTTL > 0 && !wantEncryptedResponse &&
+		!hasCredentialHeader &&
+		!strings.Contains(requestCacheControl, "no-cache") &&
+		!strings.Contains(requestCacheControl, "no-store")
 	cacheKey := ""
 	if cacheable {
 		cacheKey = slug + "|" + rest + query
-		if route.AuthRequired {
-			cacheKey += "|" + clientAppID(client)
+		if client != nil {
+			cacheKey += "|" + client.ID
 		}
 		if hit := a.ResponseCache.Get(cacheKey); hit != nil {
 			a.Metrics.Inc("cache_requests", map[string]string{"result": "hit"}, 1)
@@ -1032,6 +1220,10 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 	upstreamRest := escapedRest
 	if !route.StripPrefix {
 		upstreamRest = "/" + slug + escapedRest
+	}
+	if !validateUpstreamPath(route.UpstreamPath) {
+		return fail(&ApiError{Status: 502, Code: "UPSTREAM_INVALID",
+			Message: "업스트림 경로가 올바르지 않습니다."})
 	}
 	upstreamPath := route.UpstreamPath + upstreamRest
 	if upstreamPath == "" {
@@ -1076,7 +1268,7 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 		log.Protocol = picked.base.Scheme
 		target := picked.base.Scheme + "://" + picked.base.Host + upstreamPath + query
 
-		reqCtx, cancel := context.WithCancel(ctx)
+		reqCtx, cancel := context.WithCancel(withAllowPrivateUpstream(ctx, allowPrivate))
 		var timer *time.Timer
 		var headersDone atomic.Bool
 		var attemptTimedOut atomic.Bool
@@ -1172,9 +1364,13 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 		textualContentRe.MatchString(contentType) &&
 		upstream.StatusCode != 204 && upstream.StatusCode != 304
 	cacheControl := upstream.Header.Get("Cache-Control")
-	storeCache := cacheKey != "" && upstream.StatusCode == 200 &&
+	vary := strings.ToLower(upstream.Header.Get("Vary"))
+	storeCache := cacheKey != "" && upstream.StatusCode == 200 && !isSSE && !isDownload &&
 		len(upstream.Header.Values("Set-Cookie")) == 0 &&
-		!strings.Contains(cacheControl, "no-store") && !strings.Contains(cacheControl, "private")
+		!strings.Contains(cacheControl, "no-store") &&
+		!strings.Contains(cacheControl, "no-cache") &&
+		!strings.Contains(cacheControl, "private") &&
+		(vary == "" || vary == "accept-encoding")
 
 	// 업스트림 gzip/deflate는 해제해 중계합니다(fetch의 자동 해제와 같은 결과).
 	bodyReader := io.Reader(upstream.Body)
@@ -1208,7 +1404,7 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 	responseHeaders := map[string]string{}
 	for name, values := range upstream.Header {
 		lower := strings.ToLower(name)
-		if hopByHopHeaders[lower] {
+		if hopByHopHeaders[lower] || strings.HasPrefix(lower, "x-sunset-") {
 			continue
 		}
 		if lower == "content-encoding" && !unsupportedEncoding {
@@ -1227,6 +1423,9 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 			continue
 		}
 		joined := strings.Join(values, ", ")
+		if lower == "content-disposition" {
+			joined = sanitizeContentDisposition(joined)
+		}
 		responseHeaders[lower] = joined
 		w.Header().Set(name, joined)
 	}
@@ -1255,8 +1454,35 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 	}
 
 	// 암호화 응답·캐시 대상만 버퍼링하고, 나머지는 스트림으로 중계합니다.
+	// 버퍼링 상한을 넘는 응답은 메모리에 올리지 않습니다(암호화는 거부, 캐시는 스트림 전환).
 	if encryptResponse || storeCache {
-		body, err := io.ReadAll(bodyReader)
+		bufferLimit := int64(1024 * 1024) // 응답 캐시 항목 상한과 동일
+		if encryptResponse {
+			bufferLimit = a.bufferedLimit()
+		}
+		body, err := io.ReadAll(io.LimitReader(bodyReader, bufferLimit+1))
+		if err == nil && int64(len(body)) > bufferLimit {
+			if encryptResponse {
+				w.Header().Del("Content-Type")
+				return fail(&ApiError{Status: 502, Code: "UPSTREAM_RESPONSE_TOO_LARGE",
+					Message: "암호화할 응답이 너무 큽니다."})
+			}
+			// 캐시 포기하고 읽은 앞부분부터 스트림으로 중계합니다.
+			if gzipEligible {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Vary", "Accept-Encoding")
+				w.WriteHeader(upstream.StatusCode)
+				gzipWriter := gzip.NewWriter(w)
+				_, _ = gzipWriter.Write(body)
+				_, _ = io.Copy(gzipWriter, bodyReader)
+				_ = gzipWriter.Close()
+				return nil
+			}
+			w.WriteHeader(upstream.StatusCode)
+			_, _ = w.Write(body)
+			_, _ = io.Copy(w, bodyReader)
+			return nil
+		}
 		if err != nil {
 			// 헤더를 아직 보내지 않았으므로 오류 응답으로 바꿉니다.
 			w.Header().Del("Content-Type")
@@ -1335,7 +1561,7 @@ func (a *App) handleProxy(w http.ResponseWriter, r *http.Request, rc *requestCon
 	if isSSE {
 		flushCopy(w, bodyReader)
 	} else {
-		_, _ = io.Copy(w, bodyReader)
+		copyWithWriteDeadline(w, bodyReader)
 	}
 	return nil
 }
@@ -1353,11 +1579,13 @@ func (c *cancelOnCloseReader) Close() error {
 
 // flushCopy는 SSE 이벤트가 도착하는 즉시 클라이언트로 흘려보냅니다.
 func flushCopy(w http.ResponseWriter, reader io.Reader) {
+	controller := http.NewResponseController(w)
 	flusher, _ := w.(http.Flusher)
 	buffer := make([]byte, 32*1024)
 	for {
 		n, err := reader.Read(buffer)
 		if n > 0 {
+			_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
 			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
 				return
 			}
@@ -1372,3 +1600,48 @@ func flushCopy(w http.ResponseWriter, reader io.Reader) {
 }
 
 var _ = strconv.Itoa
+
+// copyWithWriteDeadline은 느리게 흘리는 업스트림/클라이언트가 연결을 무기한
+// 붙잡지 않도록 청크마다 쓰기 데드라인을 갱신합니다.
+func copyWithWriteDeadline(w http.ResponseWriter, reader io.Reader) {
+	controller := http.NewResponseController(w)
+	buffer := make([]byte, 32*1024)
+	for {
+		n, err := reader.Read(buffer)
+		if n > 0 {
+			_ = controller.SetWriteDeadline(time.Now().Add(120 * time.Second))
+			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// sanitizeContentDisposition은 다운로드 파일명의 경로 구분자를 제거합니다.
+func sanitizeContentDisposition(value string) string {
+	lower := strings.ToLower(value)
+	index := strings.Index(lower, "filename=")
+	if index < 0 {
+		return value
+	}
+	head, rest := value[:index+len("filename=")], value[index+len("filename="):]
+	if strings.HasPrefix(rest, "\"") {
+		end := strings.Index(rest[1:], "\"")
+		if end < 0 {
+			return value
+		}
+		name := rest[1 : 1+end]
+		name = strings.NewReplacer("/", "_", "\\", "_").Replace(name)
+		return head + "\"" + name + "\"" + rest[1+end+1:]
+	}
+	name := rest
+	suffix := ""
+	if semi := strings.Index(rest, ";"); semi >= 0 {
+		name, suffix = rest[:semi], rest[semi:]
+	}
+	name = strings.NewReplacer("/", "_", "\\", "_").Replace(strings.TrimSpace(name))
+	return head + name + suffix
+}

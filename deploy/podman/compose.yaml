@@ -2,7 +2,8 @@
 #
 # 사용법 (저장소 루트에서):
 #   ./full-setup.sh            # 권장: 비밀값 생성부터 기동·헬스 체크까지 자동
-#   podman compose -f deploy/podman/compose.yaml up -d --build
+#   수동 실행은 저장소 루트에 .env가 먼저 있어야 합니다(full-setup이 생성).
+#   podman compose -f deploy/podman/compose.yaml --env-file .env up -d --build
 #
 # 호스트 포트 기본값은 SUNSET CMS(3000/3001)와 겹치지 않습니다.
 #   콘솔 3200 / 클라이언트 테스트 3201 / 게이트웨이 8280 / 샘플 8281 / nginx 8088 / PostgreSQL 55432 / Redis 56379
@@ -21,7 +22,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-sunset}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD가 없습니다. full-setup을 실행하거나 .env에 설정하십시오}
     ports:
-      - "${POSTGRES_HOST_PORT:-55432}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55432}:5432"
     deploy:
       resources:
         limits:
@@ -47,7 +48,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_HOST_PORT:-56379}:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-56379}:6379"
     deploy:
       resources:
         limits:
@@ -127,11 +128,10 @@ services:
     image: sunset-gateway/sample-service:latest
     container_name: sunset-gateway-sample
     restart: unless-stopped
-    env_file:
-      - ../../.env
     environment:
       SAMPLE_PORT: "8081"
       UPLOAD_DIR: /data/uploads
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-10485760}
     cap_drop:
       - ALL
     security_opt:
@@ -161,11 +161,12 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.console
+      args:
+        # NEXT_PUBLIC_*는 빌드 시점에 번들에 들어갑니다. 호스트 포트를 바꾸면 재빌드하십시오.
+        NEXT_PUBLIC_CLIENT_TEST_URL: http://localhost:${CLIENT_TEST_PORT:-3201}
     image: sunset-gateway/console:latest
     container_name: sunset-gateway-console
     restart: unless-stopped
-    env_file:
-      - ../../.env
     environment:
       CONSOLE_PORT: "3000"
       PORT: "3000"
@@ -200,11 +201,12 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.client-test
+      args:
+        NEXT_PUBLIC_GATEWAY_URL: http://localhost:${GATEWAY_PORT:-8280}
+        NEXT_PUBLIC_CONSOLE_URL: http://localhost:${CONSOLE_PORT:-3200}
     image: sunset-gateway/client-test:latest
     container_name: sunset-gateway-client-test
     restart: unless-stopped
-    env_file:
-      - ../../.env
     environment:
       CLIENT_TEST_PORT: "3201"
       PORT: "3201"

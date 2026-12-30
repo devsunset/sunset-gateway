@@ -39,6 +39,23 @@ func (a *App) publicRoute(route *RouteDoc) map[string]any {
 	return result
 }
 
+// publicRouteFor는 routes:manage가 없는 조회자에게 커스텀 헤더 값을 가립니다.
+// 헤더에 업스트림 토큰이 들어갈 수 있기 때문입니다.
+func (a *App) publicRouteFor(rc *requestContext, route *RouteDoc) map[string]any {
+	result := a.publicRoute(route)
+	if rc == nil || rc.AuthUser == nil || contains(rc.AuthUser.Permissions, "routes:manage") {
+		return result
+	}
+	if headers, ok := result["headers"].(map[string]any); ok {
+		masked := make(map[string]any, len(headers))
+		for name := range headers {
+			masked[name] = "••••••••"
+		}
+		result["headers"] = masked
+	}
+	return result
+}
+
 // publicClient: 키 평문·해시는 절대 포함하지 않고 지문/버전/발급일만 노출합니다.
 func publicClient(client *ClientDoc) map[string]any {
 	apiKeys := make([]map[string]any, 0, len(client.APIKeys))
@@ -158,6 +175,9 @@ func validateRouteInput(input *routeInput, create bool) error {
 		}
 	}
 	if input.Methods != nil {
+		if len(*input.Methods) == 0 {
+			return validationError("methods", "최소 1개 메서드가 필요합니다")
+		}
 		for _, method := range *input.Methods {
 			if !contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}, method) {
 				return validationError("methods", "허용되지 않은 메서드입니다")
@@ -296,8 +316,14 @@ func applyRouteInput(route *RouteDoc, input *routeInput) {
 }
 
 func (a *App) validateRouteDoc(ctx context.Context, route *RouteDoc) error {
-	if forbidden := forbiddenCustomHeader(route.Headers); forbidden != "" {
-		return badRequestError("커스텀 헤더로 사용할 수 없는 헤더입니다: "+forbidden, "HEADER_FORBIDDEN")
+	if err := validateCustomHeaders(route.Headers); err != nil {
+		return badRequestError(err.Error(), "HEADER_FORBIDDEN")
+	}
+	if !validateUpstreamPath(route.UpstreamPath) || !validateUpstreamPath(route.HealthPath) {
+		return badRequestError("업스트림 경로가 올바르지 않습니다.", "UPSTREAM_INVALID")
+	}
+	if len(route.Methods) == 0 {
+		return validationError("methods", "최소 1개 메서드가 필요합니다")
 	}
 	allowPrivate := a.Settings.Boolean(ctx, "gateway.allowPrivateUpstream")
 	for _, upstream := range routeUpstreams(route) {
@@ -344,8 +370,8 @@ func validateClientInput(input *clientInput, create bool) error {
 			return validationError("allowedRouteSlugs", "최대 100개까지 허용합니다")
 		}
 		for _, slug := range *input.AllowedRouteSlugs {
-			if err := checkString("allowedRouteSlugs", slug, 0, 64); err != nil {
-				return err
+			if !slugRe.MatchString(slug) {
+				return validationError("allowedRouteSlugs", "형식이 올바르지 않습니다")
 			}
 		}
 	}
@@ -399,7 +425,7 @@ func (a *App) registerResourceRoutes(rt *router) {
 				if tag := query.Get("tag"); tag != "" && !contains(route.Tags, tag) {
 					continue
 				}
-				items = append(items, a.publicRoute(route))
+				items = append(items, a.publicRouteFor(rc, route))
 			}
 			writeJSON(w, 200, paginate(items, parsePageQuery(query, "slug"),
 				[]string{"slug", "name", "description", "upstreamUrl"}))
@@ -465,7 +491,7 @@ func (a *App) registerResourceRoutes(rt *router) {
 			if route == nil {
 				return notFoundError("라우트를 찾을 수 없습니다.")
 			}
-			writeJSON(w, 200, a.publicRoute(route))
+			writeJSON(w, 200, a.publicRouteFor(rc, route))
 			return nil
 		}))
 
@@ -590,6 +616,9 @@ func (a *App) registerResourceRoutes(rt *router) {
 			}
 			startedAt := time.Now()
 			allowPrivate := a.Settings.Boolean(ctx, "gateway.allowPrivateUpstream")
+			if !validateUpstreamPath(route.HealthPath) {
+				return badRequestError("헬스체크 경로가 올바르지 않습니다.", "UPSTREAM_INVALID")
+			}
 			healthPath := route.HealthPath
 			if !strings.HasPrefix(healthPath, "/") {
 				healthPath = "/" + healthPath
@@ -607,22 +636,24 @@ func (a *App) registerResourceRoutes(rt *router) {
 					var errorMessage *string
 					base, err := validateUpstreamURLResolved(ctx, upstream.URL, allowPrivate)
 					if err != nil {
-						message := err.Error()
+						message := "업스트림 URL이 올바르지 않습니다."
 						errorMessage = &message
 					} else {
 						timeout := time.Duration(minInt(maxInt(route.TimeoutMs, 1000), 10000)) * time.Millisecond
-						reqCtx, cancel := context.WithTimeout(ctx, timeout)
+						reqCtx, cancel := context.WithTimeout(
+							withAllowPrivateUpstream(ctx, allowPrivate), timeout)
 						req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet,
 							base.Scheme+"://"+base.Host+healthPath, nil)
 						if reqErr != nil {
-							message := reqErr.Error()
+							message := "헬스체크 요청을 만들 수 없습니다."
 							errorMessage = &message
 							cancel()
 						} else {
 							req.Header.Set("X-Request-Id", rc.RequestID)
 							resp, doErr := a.HTTPClient.Do(req)
 							if doErr != nil {
-								message := doErr.Error()
+								// 내부 주소·포트가 오류 메시지로 새지 않게 일반화합니다.
+								message := "업스트림에 연결할 수 없습니다."
 								errorMessage = &message
 							} else {
 								statusValue := resp.StatusCode
@@ -856,6 +887,9 @@ func (a *App) registerResourceRoutes(rt *router) {
 			if client == nil {
 				return notFoundError("클라이언트를 찾을 수 없습니다.")
 			}
+			if len(client.APIKeys) >= 20 {
+				return conflictError("활성 API 키는 클라이언트당 최대 20개입니다. 사용하지 않는 키를 폐기하십시오.")
+			}
 			random := make([]byte, 24)
 			if _, err := rand.Read(random); err != nil {
 				return err
@@ -933,7 +967,7 @@ func (a *App) registerResourceRoutes(rt *router) {
 				return err
 			}
 			encryptionKey := base64.StdEncoding.EncodeToString(keyBytes)
-			encrypted, err := encryptAtRest(encryptionKey, a.Config.JWTSecret)
+			encrypted, err := encryptAtRestForClient(encryptionKey, a.Config.JWTSecret, id)
 			if err != nil {
 				return err
 			}

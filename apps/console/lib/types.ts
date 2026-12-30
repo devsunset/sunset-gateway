@@ -34,7 +34,7 @@ export interface LogItem {
   cacheHit?: boolean | null;
   error?: string | null; clientApp?: string; clientAppVersion?: string; clientOs?: string; clientOsVersion?: string; clientDevice?: string; requestId?: string; [k: string]: unknown;
 }
-export interface RoleItem { id: string; name: string; description?: string; permissions: string[]; isSystem?: boolean; createdAt?: string; }
+export interface RoleItem { id: string; name: string; description?: string; permissions: string[]; isSystem?: boolean; system?: boolean; createdAt?: string; }
 export interface PermissionItem { code: string; description?: string; group?: string; }
 export interface Suggestion { id: string; title: string; description?: string; type?: string; severity?: string; status: string; createdAt?: string; payload?: unknown; [k: string]: unknown; }
 export interface Page<T> { items: T[]; total: number; page: number; pageSize: number; }

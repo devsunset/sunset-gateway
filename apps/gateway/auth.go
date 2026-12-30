@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -95,10 +96,22 @@ func bcryptInput(password string) []byte {
 	return b
 }
 
+// checkPasswordLength는 bcrypt가 72바이트 뒤를 무시해 서로 다른 비밀번호가
+// 같아지는 것을 막습니다.
+func checkPasswordLength(field, password string) error {
+	if len(password) > 72 {
+		return validationError(field, "비밀번호는 72바이트 이내여야 합니다")
+	}
+	return nil
+}
+
 func hashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword(bcryptInput(password), 12)
 	return string(hash), err
 }
+
+// dummyPasswordHash: 존재하지 않는 사용자도 같은 bcrypt 비용을 치르게 합니다.
+const dummyPasswordHash = "$2b$12$2JrdMZa.A0mufbTCvs9Sxu54dYKNuGNv/7b8w4YxMcAcM7cZpUrjO"
 
 func verifyPassword(password, hash string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), bcryptInput(password)) == nil
@@ -210,7 +223,7 @@ func signToken(cfg Config, user *UserDoc) (string, error) {
 	now := time.Now().Unix()
 	header := map[string]any{"alg": "HS256", "typ": "JWT"}
 	claims := map[string]any{
-		"sub": user.ID, "username": user.Username,
+		"sub": user.ID, "username": user.Username, "tv": user.TokenVersion,
 		"iat": now, "exp": now + int64(parseJWTExpiresIn(cfg.JWTExpiresIn).Seconds()),
 		"iss": cfg.JWTIssuer, "aud": cfg.JWTAudience,
 	}
@@ -231,8 +244,56 @@ func signToken(cfg Config, user *UserDoc) (string, error) {
 }
 
 type jwtClaims struct {
-	Subject  string
-	Username string
+	Subject      string
+	Username     string
+	TokenVersion int
+}
+
+// rejectDuplicateJSONKeys는 중복 키가 있는 JSON 객체를 거부합니다.
+// 파서마다 먼저/나중 값을 취하는 차이가 인증 우회로 이어지지 않게 합니다.
+func rejectDuplicateJSONKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var walk func() error
+	walk = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, isDelim := token.(json.Delim)
+		if !isDelim {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, _ := keyToken.(string)
+				if seen[key] {
+					return errors.New("중복된 JSON 키")
+				}
+				seen[key] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		case '[':
+			for decoder.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		}
+		return nil
+	}
+	return walk()
 }
 
 func verifyToken(cfg Config, token string) (*jwtClaims, error) {
@@ -244,10 +305,15 @@ func verifyToken(cfg Config, token string) (*jwtClaims, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectDuplicateJSONKeys(headerRaw); err != nil {
+		return nil, err
+	}
 	var header struct {
 		Alg string `json:"alg"`
+		Typ string `json:"typ"`
 	}
-	if err := json.Unmarshal(headerRaw, &header); err != nil || header.Alg != "HS256" {
+	if err := json.Unmarshal(headerRaw, &header); err != nil || header.Alg != "HS256" ||
+		(header.Typ != "" && header.Typ != "JWT") {
 		return nil, errors.New("지원하지 않는 서명 알고리즘")
 	}
 	mac := hmac.New(sha256.New, []byte(cfg.JWTSecret))
@@ -261,6 +327,9 @@ func verifyToken(cfg Config, token string) (*jwtClaims, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectDuplicateJSONKeys(claimsRaw); err != nil {
+		return nil, err
+	}
 	var claims struct {
 		Sub      string          `json:"sub"`
 		Username string          `json:"username"`
@@ -268,9 +337,14 @@ func verifyToken(cfg Config, token string) (*jwtClaims, error) {
 		Aud      json.RawMessage `json:"aud"`
 		Exp      *int64          `json:"exp"`
 		Nbf      *int64          `json:"nbf"`
+		Iat      *int64          `json:"iat"`
+		Tv       int             `json:"tv"`
 	}
 	if err := json.Unmarshal(claimsRaw, &claims); err != nil {
 		return nil, err
+	}
+	if claims.Sub == "" || claims.Exp == nil || claims.Iat == nil {
+		return nil, errors.New("필수 클레임 누락")
 	}
 	if claims.Iss != cfg.JWTIssuer {
 		return nil, errors.New("발급자 불일치")
@@ -279,13 +353,19 @@ func verifyToken(cfg Config, token string) (*jwtClaims, error) {
 		return nil, errors.New("대상 불일치")
 	}
 	now := time.Now().Unix()
-	if claims.Exp != nil && now >= *claims.Exp {
+	if now >= *claims.Exp {
 		return nil, errors.New("토큰 만료")
+	}
+	if *claims.Iat > now+60 || *claims.Exp <= *claims.Iat ||
+		*claims.Exp-*claims.Iat > 30*24*60*60 {
+		return nil, errors.New("토큰 유효 기간이 올바르지 않음")
 	}
 	if claims.Nbf != nil && now < *claims.Nbf {
 		return nil, errors.New("토큰 아직 유효하지 않음")
 	}
-	return &jwtClaims{Subject: claims.Sub, Username: claims.Username}, nil
+	return &jwtClaims{
+		Subject: claims.Sub, Username: claims.Username, TokenVersion: claims.Tv,
+	}, nil
 }
 
 func audienceMatches(raw json.RawMessage, audience string) bool {

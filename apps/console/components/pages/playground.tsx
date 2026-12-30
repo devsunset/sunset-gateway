@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Download, FileUp, FlaskConical, KeyRound, List, Lock, LockOpen, Play, Plus, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { fmtBytes } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
-import { t } from "@/lib/i18n";
+import { L, t } from "@/lib/i18n";
 import {
   decryptField, decryptFieldValue, decryptV2Response, encryptFieldValue, encryptV2,
   encryptionKeyProblem, isFieldPayload, type PlaygroundEncryption,
@@ -169,7 +169,7 @@ export default function PlaygroundPage() {
       try { parsed = JSON.parse(text) as Record<string, unknown>; } catch { /* noop */ }
       if (res.ok && parsed.sessionToken) { setSessionToken(String(parsed.sessionToken)); toast("세션 토큰을 발급해 이후 호출에 자동 첨부합니다."); }
       else toast(`세션 발급 실패 — HTTP ${res.status}`, "error");
-      setResults((p) => [{ label: "세션 발급", method: "POST", url: "/gw/_session", status: res.status, durationMs: Math.round(performance.now() - started), headers: {}, body: pretty(text), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
+      setResults((p) => [{ label: L(lang, "세션 발급", "Issue session"), method: "POST", url: "/gw/_session", status: res.status, durationMs: Math.round(performance.now() - started), headers: {}, body: pretty(text), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
     } catch { toast("게이트웨이에 연결할 수 없습니다.", "error"); }
     finally { setBusy(""); }
   };
@@ -180,15 +180,15 @@ export default function PlaygroundPage() {
   };
 
   const actions: { label: string; icon: React.ReactNode; run: () => void; primary?: boolean }[] = [
-    { label: "세션 발급", icon: <KeyRound size={15} />, run: issueSession },
-    { label: "에코 호출", icon: <Send size={15} />, run: () => call("에코", "GET", "/echo?from=playground") },
-    { label: "항목 목록", icon: <List size={15} />, run: () => call("항목 목록", "GET", "/items") },
-    { label: "항목 등록", icon: <Plus size={15} />, run: async () => { const r = await call("항목 등록", "POST", "/items", { json: { name: itemName, description: "플레이그라운드에서 등록" } }); try { const j = JSON.parse(r.text) as Record<string, unknown>; const id = String(j.id ?? (j.item as Record<string, unknown> | undefined)?.id ?? ""); if (id) setItemId(id); } catch { /* noop */ } } },
-    { label: "항목 수정", icon: <RefreshCw size={15} />, run: () => itemId ? call("항목 수정", "PUT", `/items/${itemId}`, { json: { name: `${itemName} (수정됨)` } }) : toast("먼저 항목을 등록하거나 항목 ID를 입력해 주세요.", "error") },
-    { label: "항목 삭제", icon: <Trash2 size={15} />, run: () => itemId ? call("항목 삭제", "DELETE", `/items/${itemId}`) : toast("먼저 항목을 등록하거나 항목 ID를 입력해 주세요.", "error") },
-    { label: "파일 목록", icon: <List size={15} />, run: () => call("파일 목록", "GET", "/files") },
-    { label: "파일 업로드", icon: <FileUp size={15} />, run: () => fileRef.current?.click() },
-    { label: "파일 다운로드", icon: <Download size={15} />, run: () => itemId ? call("파일 다운로드", "GET", `/files/${itemId}/download`, { download: true }) : toast("파일 목록에서 확인한 파일 ID를 항목 ID 칸에 입력해 주세요.", "error") },
+    { label: L(lang, "세션 발급", "Issue session"), icon: <KeyRound size={15} />, run: issueSession },
+    { label: L(lang, "에코 호출", "Echo call"), icon: <Send size={15} />, run: () => call("에코", "GET", "/echo?from=playground") },
+    { label: L(lang, "항목 목록", "List items"), icon: <List size={15} />, run: () => call("항목 목록", "GET", "/items") },
+    { label: L(lang, "항목 등록", "Create item"), icon: <Plus size={15} />, run: async () => { const r = await call("항목 등록", "POST", "/items", { json: { name: itemName, description: "플레이그라운드에서 등록" } }); try { const j = JSON.parse(r.text) as Record<string, unknown>; const id = String(j.id ?? (j.item as Record<string, unknown> | undefined)?.id ?? ""); if (id) setItemId(id); } catch { /* noop */ } } },
+    { label: L(lang, "항목 수정", "Update item"), icon: <RefreshCw size={15} />, run: () => itemId ? call("항목 수정", "PUT", `/items/${itemId}`, { json: { name: `${itemName} (수정됨)` } }) : toast("먼저 항목을 등록하거나 항목 ID를 입력해 주세요.", "error") },
+    { label: L(lang, "항목 삭제", "Delete item"), icon: <Trash2 size={15} />, run: () => itemId ? call("항목 삭제", "DELETE", `/items/${itemId}`) : toast("먼저 항목을 등록하거나 항목 ID를 입력해 주세요.", "error") },
+    { label: L(lang, "파일 목록", "List files"), icon: <List size={15} />, run: () => call("파일 목록", "GET", "/files") },
+    { label: L(lang, "파일 업로드", "Upload file"), icon: <FileUp size={15} />, run: () => fileRef.current?.click() },
+    { label: L(lang, "파일 다운로드", "Download file"), icon: <Download size={15} />, run: () => itemId ? call("파일 다운로드", "GET", `/files/${itemId}/download`, { download: true }) : toast("파일 목록에서 확인한 파일 ID를 항목 ID 칸에 입력해 주세요.", "error") },
   ];
 
   const keyProblem = encMode !== "off" ? encryptionKeyProblem(encKey) : null;
@@ -196,29 +196,29 @@ export default function PlaygroundPage() {
   return (
     <div>
       <div className="page-head">
-        <div><h1>플레이그라운드</h1><div className="desc">데모 클라이언트 키로 게이트웨이를 실제로 호출해 한 바퀴 흐름을 확인합니다. 호출은 요청 로그와 모니터링에 그대로 기록됩니다.</div></div>
+        <div><h1>{L(lang, "플레이그라운드", "Playground")}</h1><div className="desc">{L(lang, "데모 클라이언트 키로 게이트웨이를 실제로 호출해 한 바퀴 흐름을 확인합니다. 호출은 요청 로그와 모니터링에 그대로 기록됩니다.", "Call the gateway for real with the demo client key. Calls are recorded in request logs and monitoring.")}</div></div>
       </div>
-      <div className="alert info"><FlaskConical size={16} /><span>데모 API 키는 클라이언트 화면에서 데모 클라이언트의 키를 발급받아 붙여 넣거나, 시드 문서에 명시된 고정 데모 키를 사용해 주세요. 키는 이 브라우저 밖으로 전송되지 않고 게이트웨이 호출 헤더에만 쓰입니다.</span></div>
+      <div className="alert info"><FlaskConical size={16} /><span>{L(lang, "데모 API 키는 클라이언트 화면에서 데모 클라이언트의 키를 발급받아 붙여 넣거나, 시드 문서에 명시된 고정 데모 키를 사용해 주세요. 키는 이 브라우저 밖으로 전송되지 않고 게이트웨이 호출 헤더에만 쓰입니다.", "Issue a key for the demo client on the Clients page and paste it here, or use the fixed demo key from the seed docs. The key never leaves this browser except in gateway call headers.")}</span></div>
       <div className="card card-pad" style={{ marginBottom: 16 }}>
         <div className="form-grid">
-          <div className="field"><label>라우트 슬러그</label><input className="input mono" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="sample" /></div>
-          <div className="field"><label>API 키 <span className="hint">x-api-key</span></label><input className="input mono" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="데모 키를 붙여 넣으세요" autoComplete="off" /></div>
-          <div className="field"><label>세션 토큰 <span className="hint">발급 시 자동 입력</span></label><input className="input mono" value={sessionToken} onChange={(e) => setSessionToken(e.target.value)} placeholder="세션 발급 버튼을 눌러 주세요" /></div>
-          <div className="field"><label>항목 이름 / 항목·파일 ID</label>
+          <div className="field"><label>{L(lang, "라우트 슬러그", "Route slug")}</label><input className="input mono" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="sample" /></div>
+          <div className="field"><label>{L(lang, "API 키", "API key")} <span className="hint">x-api-key</span></label><input className="input mono" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={L(lang, "데모 키를 붙여 넣으세요", "Paste the demo key")} autoComplete="off" /></div>
+          <div className="field"><label>{L(lang, "세션 토큰", "Session token")} <span className="hint">{L(lang, "발급 시 자동 입력", "filled on issue")}</span></label><input className="input mono" value={sessionToken} onChange={(e) => setSessionToken(e.target.value)} placeholder={L(lang, "세션 발급 버튼을 눌러 주세요", "Press Issue session")} /></div>
+          <div className="field"><label>{L(lang, "항목 이름 / 항목·파일 ID", "Item name / item·file ID")}</label>
             <div style={{ display: "flex", gap: 8 }}>
-              <input className="input" value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="항목 이름" />
+              <input className="input" value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={L(lang, "항목 이름", "Item name")} />
               <input className="input mono" value={itemId} onChange={(e) => setItemId(e.target.value)} placeholder="ID" />
             </div></div>
         </div>
 
         <div className="field">
-          <label>{t(lang, "pgEncMode")} <span className="hint">기본은 TLS만으로 충분합니다. 본문 암호화는 필요한 라우트에서만 켜세요.</span></label>
+          <label>{t(lang, "pgEncMode")} <span className="hint">{L(lang, "기본은 TLS만으로 충분합니다. 본문 암호화는 필요한 라우트에서만 켜세요.", "TLS alone is enough by default. Enable body encryption only where needed.")}</span></label>
           <OptionCards ariaLabel={t(lang, "pgEncMode")} value={encMode}
             onChange={(v) => setEncMode(v as PlaygroundEncryption)}
             options={[
-              { value: "off", label: t(lang, "pgEncOff"), desc: "평문 JSON으로 보냅니다. 전송 구간은 TLS가 보호합니다.", icon: <ShieldCheck size={15} /> },
-              { value: "v2", label: t(lang, "pgEncV2"), desc: "[0x02][nonce][암호문] 바이너리 프레이밍. 오버헤드는 고정 29바이트로 가장 가볍습니다.", icon: <Lock size={15} /> },
-              { value: "field", label: t(lang, "pgEncField"), desc: "민감한 필드만 { $enc }로 감싸고 나머지는 평문 JSON으로 보냅니다.", icon: <LockOpen size={15} /> },
+              { value: "off", label: t(lang, "pgEncOff"), desc: L(lang, "평문 JSON으로 보냅니다. 전송 구간은 TLS가 보호합니다.", "Sends plaintext JSON. TLS protects the transport."), icon: <ShieldCheck size={15} /> },
+              { value: "v2", label: t(lang, "pgEncV2"), desc: L(lang, "[0x02][nonce][암호문] 바이너리 프레이밍. 오버헤드는 고정 29바이트로 가장 가볍습니다.", "[0x02][nonce][ciphertext] binary framing. Fixed 29-byte overhead, the lightest option."), icon: <Lock size={15} /> },
+              { value: "field", label: t(lang, "pgEncField"), desc: L(lang, "민감한 필드만 { $enc }로 감싸고 나머지는 평문 JSON으로 보냅니다.", "Wraps only sensitive fields in { $enc }; the rest stays plaintext JSON."), icon: <LockOpen size={15} /> },
             ]} />
         </div>
         {encMode !== "off" && (
@@ -235,28 +235,28 @@ export default function PlaygroundPage() {
         )}
 
         <input ref={fileRef} type="file" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))", gap: 8 }}>
+        <div className="pg-actions">
           {actions.map((a) => (
-            <button key={a.label} type="button" className="btn" disabled={!!busy} onClick={a.run}>{busy === a.label ? <Play size={15} /> : a.icon}{busy === a.label ? "호출 중…" : a.label}</button>
+            <button key={a.label} type="button" className="btn" disabled={!!busy} onClick={a.run}>{busy === a.label ? <Play size={15} /> : a.icon}{busy === a.label ? L(lang, "호출 중…", "Calling…") : a.label}</button>
           ))}
         </div>
       </div>
       <div className="card">
-        <div className="card-head"><Send size={16} color="var(--accent)" /><h3>요청·응답 기록</h3>
-          {results.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setResults([])}><Trash2 size={14} />기록 지우기</button>}</div>
-        {results.length === 0 ? <div className="state"><FlaskConical size={34} /><div className="state-title">아직 호출 기록이 없습니다</div><div>위 버튼으로 게이트웨이를 호출하면 요청과 응답이 여기에 표시됩니다.</div></div> : (
+        <div className="card-head"><Send size={16} color="var(--accent)" /><h3>{L(lang, "요청·응답 기록", "Request · response history")}</h3>
+          {results.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setResults([])}><Trash2 size={14} />{L(lang, "기록 지우기", "Clear history")}</button>}</div>
+        {results.length === 0 ? <div className="state"><FlaskConical size={34} /><div className="state-title">{L(lang, "아직 호출 기록이 없습니다", "No calls yet")}</div><div>{L(lang, "위 버튼으로 게이트웨이를 호출하면 요청과 응답이 여기에 표시됩니다.", "Call the gateway with the buttons above and requests/responses appear here.")}</div></div> : (
           <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
             {results.map((r, i) => (
               <div key={i} style={{ border: "1px solid var(--border-soft)", borderRadius: 8, overflow: "hidden" }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "10px 14px", background: "var(--surface2)", borderBottom: "1px solid var(--border-soft)" }}>
                   <strong>{r.label}</strong><span className="method">{r.method}</span><span className="mono small">{r.url}</span>
                   <span style={{ flex: 1 }} />
-                  <span className={`badge ${r.status >= 200 && r.status < 300 ? "green" : r.status >= 400 ? "red" : "yellow"}`}>HTTP {r.status || "연결 실패"}</span>
+                  <span className={`badge ${r.status >= 200 && r.status < 300 ? "green" : r.status >= 400 ? "red" : "yellow"}`}>HTTP {r.status || L(lang, "연결 실패", "connection failed")}</span>
                   <span className="badge">{r.durationMs}ms</span><span className="muted small">{r.at}</span>
                 </div>
                 {r.encNote && <div className="small" style={{ padding: "8px 14px 0", display: "flex", gap: 6, alignItems: "center", color: "var(--muted)" }}><Lock size={12} color="var(--accent)" />{r.encNote}</div>}
                 {Object.keys(r.headers).length > 0 && <div className="small mono muted" style={{ padding: "8px 14px 0", whiteSpace: "pre-wrap" }}>{Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\n")}</div>}
-                <pre className="code" style={{ border: "none", borderRadius: 0, background: "transparent" }}>{r.body || "(본문 없음)"}</pre>
+                <pre className="code" style={{ border: "none", borderRadius: 0, background: "transparent" }}>{r.body || L(lang, "(본문 없음)", "(empty body)")}</pre>
               </div>
             ))}
           </div>

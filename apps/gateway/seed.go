@@ -130,13 +130,14 @@ func (a *App) seed(ctx context.Context) error {
 			}
 		}
 		if !hasDemo {
-			encrypted, err := encryptAtRest(demoEncryptionKeyB64, a.Config.JWTSecret)
+			demoClientID := newID()
+			encrypted, err := encryptAtRestForClient(demoEncryptionKeyB64, a.Config.JWTSecret, demoClientID)
 			if err != nil {
 				return err
 			}
 			demoKey, _ := base64.StdEncoding.DecodeString(demoEncryptionKeyB64)
 			client := ClientDoc{
-				ID: newID(), Name: "데모 웹 클라이언트", AppID: "demo-web",
+				ID: demoClientID, Name: "데모 웹 클라이언트", AppID: "demo-web",
 				Description:        "로컬 데모 전용 클라이언트(고정 데모 키 사용, 운영 금지)",
 				Enabled:            true,
 				AllowedRouteSlugs:  []string{"sample"},

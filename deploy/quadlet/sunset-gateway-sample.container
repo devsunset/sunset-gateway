@@ -7,9 +7,9 @@ Wants=sunset-gateway-network.service
 ContainerName=sunset-gateway-sample
 Image=localhost/sunset-gateway/sample-service:latest
 Network=sunset-gateway.network
-EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
 Environment=SAMPLE_PORT=8081
 Environment=UPLOAD_DIR=/data/uploads
+Environment=UPLOAD_MAX_BYTES=10485760
 PublishPort=8281:8081
 Volume=sunset-gateway-sample-uploads.volume:/data/uploads
 HealthCmd=wget -q -O /dev/null http://127.0.0.1:8081/health

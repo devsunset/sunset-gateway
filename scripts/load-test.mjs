@@ -22,8 +22,10 @@
 
 import {
   parseArgs,
+  positiveInts,
   printLoadResults,
   runLoadTest,
+  validateModes,
 } from "./bench.mjs";
 
 function parseList(value, fallback) {
@@ -50,12 +52,10 @@ async function main() {
   const rawKey =
     process.env.BENCH_ENCRYPTION_KEY || args["encryption-key"] || "";
   const encryptionKey = rawKey ? Buffer.from(rawKey, "base64") : null;
-  const modes = parseList(args.modes, ["plain", "v1", "v2"]);
-  const sizes = parseList(args.sizes, ["1024", "16384"]).map(Number);
-  const concurrencies = parseList(args.concurrency, ["1", "10", "50"]).map(
-    Number,
-  );
-  const requests = Number(args.requests || 300);
+  const modes = validateModes(parseList(args.modes, ["plain", "v1", "v2"]));
+  const sizes = positiveInts(args.sizes, [1024, 16384], "sizes");
+  const concurrencies = positiveInts(args.concurrency, [1, 10, 50], "concurrency");
+  const requests = positiveInts(args.requests, [300], "requests")[0];
 
   console.log(`# SUNSET GATEWAY 부하 실측 (${baseUrl})`);
   console.log("");

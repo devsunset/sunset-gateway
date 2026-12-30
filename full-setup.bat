@@ -30,6 +30,12 @@ if /i "%~1"=="-y" set "ASSUME_YES=1"
 if /i "%~1"=="--reset" set "RESET=1"
 if /i "%~1"=="--help" goto show_help
 if /i "%~1"=="-h" goto show_help
+if /i "%~1"=="--yes" goto next_arg
+if /i "%~1"=="-y" goto next_arg
+if /i "%~1"=="--reset" goto next_arg
+echo [full-setup] 실패: 알 수 없는 옵션입니다: %~1 (--help 참고)
+exit /b 2
+:next_arg
 shift
 goto parse_args
 :args_done
@@ -70,6 +76,7 @@ echo [full-setup] Podman이 없어 winget으로 자동 설치를 시도합니다
 where winget >nul 2>&1
 if errorlevel 1 goto podman_missing
 winget install --id RedHat.Podman --exact --accept-source-agreements --accept-package-agreements
+set "PATH=%PATH%;%ProgramFiles%\RedHat\Podman"
 where podman >nul 2>&1
 if errorlevel 1 goto podman_missing
 :podman_found
@@ -112,6 +119,14 @@ where podman-compose >nul 2>&1
 if not errorlevel 1 (
   set "COMPOSE=podman-compose"
   exit /b 0
+)
+where py >nul 2>&1
+if not errorlevel 1 (
+  py -c "import podman_compose" >nul 2>&1
+  if not errorlevel 1 (
+    set "COMPOSE=py -m podman_compose"
+    exit /b 0
+  )
 )
 exit /b 1
 
@@ -165,6 +180,14 @@ call :random_secret 32
 set "JWT_VALUE=!RANDOM_SECRET!"
 call :random_secret 12
 set "ADMIN_VALUE=!RANDOM_SECRET!"
+if "!PG_PASSWORD!"=="" goto secret_failed
+if "!JWT_VALUE!"=="" goto secret_failed
+if "!ADMIN_VALUE!"=="" goto secret_failed
+goto secret_ok
+:secret_failed
+echo [full-setup] 실패: 비밀값 생성에 실패했습니다. PowerShell 실행이 막혀 있는지 확인하십시오.
+exit /b 1
+:secret_ok
 > "%ENV_FILE%" echo # SUNSET GATEWAY 로컬 설정 - full-setup이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
 >>"%ENV_FILE%" echo POSTGRES_DB=sunset_gateway
 >>"%ENV_FILE%" echo POSTGRES_USER=sunset
@@ -195,6 +218,14 @@ set "ADMIN_VALUE=!RANDOM_SECRET!"
 exit /b 0
 :env_exists
 echo [full-setup] 기존 .env를 재사용합니다(비밀값과 관리자 계정 유지).
+for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD DATABASE_URL) do (
+  findstr /b /r /c:"%%K=.*change-me" "%ENV_FILE%" >nul 2>&1
+  if not errorlevel 1 (
+    echo [full-setup] 실패: .env의 %%K가 예제 값^(change-me^)입니다.
+    echo [full-setup] 실제 무작위 값으로 바꾸거나, .env를 지우고 다시 실행해 자동 생성하십시오.
+    exit /b 1
+  )
+)
 for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
   call :read_env %%K
   if "!READ_ENV_VALUE!"=="" (
@@ -225,8 +256,10 @@ echo [full-setup] 실패: 초기화를 취소했습니다. 데이터는 그대�
 exit /b 1
 :do_reset
 echo [full-setup] 기존 스택과 볼륨을 삭제합니다.
-if exist "%ENV_FILE%" %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down -v --remove-orphans >nul 2>&1
-if exist "%ENV_FILE%" del /q "%ENV_FILE%"
+if not exist "%ENV_FILE%" >"%ENV_FILE%" echo POSTGRES_PASSWORD=reset-placeholder
+%COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" down -v --remove-orphans >nul 2>&1
+if errorlevel 1 echo [full-setup] 주의: 기존 스택 종료에 실패했습니다. 볼륨이 남아 있으면 비밀번호 불일치가 날 수 있습니다.
+del /q "%ENV_FILE%"
 exit /b 0
 
 rem ---------------------------------------------------------------- 헬스 체크
@@ -247,22 +280,27 @@ if "!CT_PORT!"=="" set "CT_PORT=3201"
 call :read_env NGINX_HOST_PORT
 set "NX_PORT=!READ_ENV_VALUE!"
 if "!NX_PORT!"=="" set "NX_PORT=8088"
+call :read_env SAMPLE_PORT
+set "SM_PORT=!READ_ENV_VALUE!"
+if "!SM_PORT!"=="" set "SM_PORT=8281"
 echo [full-setup] 서비스가 응답할 때까지 기다립니다(최대 4분).
 set /a WAITED=0
 :wait_loop
-call :http_ok "http://localhost:!GW_PORT!/health"
+call :http_ok "http://localhost:!GW_PORT!/ready"
 if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!CS_PORT!/login"
 if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!CT_PORT!/"
 if errorlevel 1 goto wait_more
+call :http_ok "http://localhost:!SM_PORT!/health"
+if errorlevel 1 goto wait_more
 call :http_ok "http://localhost:!NX_PORT!/health"
 if errorlevel 1 goto wait_more
-echo [full-setup] 게이트웨이·콘솔·클라이언트 테스트·nginx 모두 응답합니다.
+echo [full-setup] 게이트웨이·콘솔·클라이언트 테스트·샘플·nginx 모두 응답합니다.
 exit /b 0
 :wait_more
 if !WAITED! GEQ 240 exit /b 1
-timeout /t 3 /nobreak >nul
+ping -n 4 127.0.0.1 >nul
 set /a WAITED+=3
 goto wait_loop
 
@@ -317,19 +355,19 @@ echo.
 echo ================================================================
 echo SUNSET GATEWAY가 실행 중입니다.
 echo.
-echo   관리 콘솔      http://localhost:!CS_PORT!
+echo   관리 콘솔         http://localhost:!CS_PORT!
 echo   클라이언트 테스트 http://localhost:!CT_PORT!
-echo   nginx 경유     http://localhost:!NX_PORT!
-echo   게이트웨이     http://localhost:!GW_PORT!/health
-echo   샘플 서비스    http://localhost:!SM_PORT!/health
+echo   nginx 경유        http://localhost:!NX_PORT!
+echo   게이트웨이        http://localhost:!GW_PORT!/health
+echo   샘플 서비스       http://localhost:!SM_PORT!/health
 echo.
-echo   관리자 아이디  !ADMIN_USER!
-echo   관리자 비밀번호 !ADMIN_PASS!
+echo   관리자 아이디     !ADMIN_USER!
+echo   관리자 비밀번호   !ADMIN_PASS!
 echo   (첫 로그인 후 비밀번호 변경이 강제됩니다. 이 값은 .env에도 있습니다.)
 echo.
 echo   데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
-echo              -^> 콘솔 로그·모니터링에서 호출 기록 확인
-echo   종료:      !COMPOSE! -f %COMPOSE_FILE% down
+echo              -^> 콘솔 요청 로그·모니터링에서 호출 기록 확인
+echo   종료:      !COMPOSE! -f %COMPOSE_FILE% --env-file %ENV_FILE% down
 echo   데이터까지 삭제: full-setup.bat --reset
 echo ================================================================
 exit /b 0

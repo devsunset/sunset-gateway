@@ -13,6 +13,7 @@ Quadlet(systemd), 운영 클러스터는 Kubernetes 매니페스트나 Helm 차�
 | 구성 | 컨테이너 포트 | 호스트 기본 포트 |
 | --- | --- | --- |
 | 관리 콘솔 | 3000 | 3200 |
+| 클라이언트 테스트 | 3201 | 3201 |
 | 게이트웨이 | 8080 | 8280 |
 | 샘플 서비스 | 8081 | 8281 |
 | nginx | 80 | 8088 |
@@ -20,8 +21,12 @@ Quadlet(systemd), 운영 클러스터는 Kubernetes 매니페스트나 Helm 차�
 | Redis | 6379 | 56379 |
 
 SUNSET CMS(3000/3001)와 겹치지 않습니다. 호스트 포트는 `.env`의
-`CONSOLE_PORT`, `GATEWAY_PORT`, `SAMPLE_PORT`, `NGINX_HOST_PORT`,
-`POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`로 바꿀 수 있습니다.
+`CONSOLE_PORT`, `CLIENT_TEST_PORT`, `GATEWAY_PORT`, `SAMPLE_PORT`,
+`NGINX_HOST_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`로 바꿀 수 있습니다.
+PostgreSQL·Redis 호스트 포트는 compose·Quadlet에서 루프백(127.0.0.1)에만
+바인딩됩니다. 호스트 포트를 바꾸면 `NEXT_PUBLIC_*` 주소가 빌드 시점에
+번들에 들어가므로 콘솔·클라이언트 테스트 이미지를 다시 빌드하십시오
+(full-setup 재실행이 재빌드합니다).
 
 ## 주요 환경 변수
 
@@ -31,12 +36,15 @@ SUNSET CMS(3000/3001)와 겹치지 않습니다. 호스트 포트는 `.env`의
 | 변수 | 설명 |
 | --- | --- |
 | `JWT_SECRET` | 32자 이상 무작위 값. 잃으면 저장된 암호화 키를 복호화할 수 없습니다 |
-| `SEED_DEMO` | 운영에서는 `false` |
+| `SEED_DEMO` | 기본값 `false`, `true`일 때만 데모 시드(full-setup `.env`는 켜 둠). 켜진 채 데모 클라이언트만 지우면 재시작 때 다시 생깁니다 |
 | `CORS_ORIGINS` | 허용 오리진 쉼표 구분. 비우면 CORS 헤더 없음 |
-| `TRUST_PROXY` | nginx/Ingress 뒤에서만 `true`. 직접 노출 시 `false` |
+| `TRUST_PROXY` | nginx/Ingress 뒤에서만 `true`. compose·Quadlet 기본값은 `false`(직접 포트 공개), Kubernetes·Helm은 `true` |
 | `BODY_LIMIT_BYTES` | 요청 본문 상한. nginx·Ingress 한계와 맞추십시오 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP 트레이싱 수집 주소. 비우면 끔 |
 | `DATABASE_URL` / `REDIS_URL` | 운영에서는 PostgreSQL·Redis를 반드시 연결 |
+| `METRICS_TOKEN` | `/metrics` Bearer 토큰(Secret). 비우면 루프백에서만 허용 |
+| `LOG_LEVEL` / `JWT_EXPIRES_IN` | 게이트웨이 로그 수준 / 관리자 토큰 수명(기본 `info` / `8h`) |
+| `UPLOAD_MAX_BYTES` | 샘플 서비스 파일 1개당 최대 크기(기본 10485760) |
 
 compose, Kubernetes ConfigMap, Helm values(`config.*`),
 Quadlet 환경 파일 예제에 같은 변수가 들어 있습니다.
@@ -57,7 +65,7 @@ Quadlet 환경 파일 예제에 같은 변수가 들어 있습니다.
 3. compose 제공자 탐색(`podman compose` → `podman-compose` 자동 설치 시도)
 4. 비밀값 생성해 `.env` 작성(추적 파일은 수정하지 않음, 권한 600)
 5. 이미지 빌드와 스택 기동
-6. 게이트웨이·콘솔·nginx 헬스 체크 대기
+6. 게이트웨이 준비 상태·콘솔·클라이언트 테스트·샘플·nginx 헬스 체크 대기
 7. 접속 URL과 관리자 계정 안내
 
 실패하면 기존 sunset-gateway 서비스 종료, Podman 머신 재시작,
@@ -77,16 +85,17 @@ compose 제공자 재탐색 후 자동으로 다시 시도합니다(최대 3회)
 
 ```bash
 podman compose -f deploy/podman/compose.yaml --env-file .env up -d --build
-podman compose -f deploy/podman/compose.yaml ps
-podman compose -f deploy/podman/compose.yaml logs -f gateway
-podman compose -f deploy/podman/compose.yaml down          # 데이터 유지
-podman compose -f deploy/podman/compose.yaml down -v       # 데이터까지 삭제
+podman compose -f deploy/podman/compose.yaml --env-file .env ps
+podman compose -f deploy/podman/compose.yaml --env-file .env logs -f gateway
+podman compose -f deploy/podman/compose.yaml --env-file .env down     # 데이터 유지
+podman compose -f deploy/podman/compose.yaml --env-file .env down -v  # 데이터까지 삭제
 ```
 
 `podman compose`가 없는 환경에서는 `podman-compose`로 같은 명령을 실행하십시오.
 
 스택 구성은 `deploy/podman/compose.yaml`에 있습니다.
-console, gateway, sample, nginx, PostgreSQL 17, Redis 8이 각자 컨테이너로 뜨고,
+console, client-test, gateway, sample, nginx, PostgreSQL 17, Redis 8이
+각자 컨테이너로 뜨고,
 데이터는 이름 있는 볼륨(`sunset-gateway-postgres-data` 등)에 저장됩니다.
 각 서비스에 헬스 체크와 `restart: unless-stopped` 정책이 걸려 있습니다.
 
@@ -99,9 +108,17 @@ podman build -f deploy/container/Containerfile.console \
   -t sunset-gateway/console:latest .
 podman build -f deploy/container/Containerfile.sample-service \
   -t sunset-gateway/sample-service:latest .
+podman build -f deploy/container/Containerfile.client-test \
+  -t sunset-gateway/client-test:latest .
 ```
 
-이미지는 Node 26 Alpine 멀티스테이지 빌드이고 비root(`node`) 사용자로 실행됩니다.
+게이트웨이 이미지는 Go 단일 정적 바이너리(Alpine, 비root UID 10001)이고,
+콘솔·클라이언트 테스트·샘플 이미지는 Node 26 Alpine 멀티스테이지 빌드로
+비root(`node`) 사용자로 실행됩니다. Quadlet은 같은 이미지를
+`localhost/sunset-gateway/*:latest` 이름으로 찾으므로, 위 태그로 빌드한 뒤
+`podman tag sunset-gateway/gateway:latest localhost/sunset-gateway/gateway:latest`
+처럼 네 이미지 모두에 `localhost/` 태그를 붙이거나 Quadlet 파일의
+`Image=`를 맞추십시오.
 
 ## Quadlet (systemd 단일 서버)
 
@@ -119,19 +136,18 @@ systemd로 상시 운영하려면 Quadlet 단위 파일을 씁니다.
    # 파일을 열어 비밀값을 실제 값으로 바꾸십시오.
    ```
 
-3. nginx 설정 사본을 만들고 upstream 호스트명을 Quadlet 컨테이너 이름으로 바꿉니다.
-   compose에서는 `console`/`gateway`, Quadlet에서는
-   `sunset-gateway-console`/`sunset-gateway-gateway`입니다.
-   `deploy/quadlet/sunset-gateway-nginx.container`의 볼륨 경로도
+3. `deploy/quadlet/sunset-gateway-nginx.container`의 nginx.conf 볼륨 경로를
    실제 저장소 위치에 맞게 수정하십시오.
+   upstream 호스트명은 compose와 같은 컨테이너 이름이라 사본 수정은 필요 없습니다.
 
 4. 단위 파일을 설치하고 시작합니다.
 
    ```bash
+   mkdir -p ~/.config/containers/systemd
    cp deploy/quadlet/*.container deploy/quadlet/*.network \
       deploy/quadlet/*.volume ~/.config/containers/systemd/
    systemctl --user daemon-reload
-   systemctl --user start sunset-gateway-nginx.service
+   systemctl --user start sunset-gateway-nginx.service sunset-gateway-client-test.service
    systemctl --user status sunset-gateway-gateway.service
    journalctl --user -u sunset-gateway-gateway.service -f
    ```
@@ -144,8 +160,11 @@ systemd로 상시 운영하려면 Quadlet 단위 파일을 씁니다.
 
 ### 매니페스트 (kustomize)
 
-이미지를 레지스트리에 올리고 매니페스트의 이미지 이름을 맞춘 뒤 적용합니다.
-기본값은 `ghcr.io/devsunset/sunset-gateway-*:latest`입니다.
+이미지를 직접 빌드해 레지스트리에 올리고 매니페스트의 이미지 이름을
+맞춘 뒤 적용합니다. 기본값은 `ghcr.io/devsunset/sunset-gateway-*:latest`이며,
+CI는 이미지를 빌드만 하고 레지스트리에 게시하지 않으므로
+그 이름 그대로는 받아지지 않을 수 있습니다. 운영에서는 `latest` 대신
+고정 태그나 다이제스트를 쓰십시오.
 
 ```bash
 # 1. 네임스페이스와 비밀값 먼저 생성 (실제 값으로 교체)
@@ -164,10 +183,17 @@ kubectl apply -k deploy/kubernetes/
 kubectl -n sunset-gateway get pods,svc,ingress,hpa
 ```
 
-구성: gateway(2개, HPA 2~10), console(2개), nginx(2개), sample(1개),
-PostgreSQL·Redis(각 1개, PVC), ConfigMap, Ingress(TLS).
+구성: gateway(2개, HPA 2~10), console(2개), client-test(1개), nginx(2개),
+sample(1개), PostgreSQL·Redis(각 1개, PVC), ConfigMap입니다.
+`SEED_DEMO` 기본값은 `false`입니다. 데모 시드가 필요하면 ConfigMap에서
+켜고 확인 후 끄십시오.
 `deploy/kubernetes/secret.example.yaml`은 예제이므로 그대로 적용하지 마십시오.
-Ingress 도메인(`gateway.example.com`)과 TLS Secret은 환경에 맞게 바꾸십시오.
+Ingress는 기본 적용에서 빠져 있습니다. 도메인과 TLS Secret을 준비한 뒤
+`deploy/kubernetes/ingress.yaml`의 호스트를 바꿔 별도로 적용하십시오.
+HPA는 클러스터에 metrics-server가 있어야 동작합니다.
+클라이언트 테스트 앱의 브라우저 주소(`NEXT_PUBLIC_*`)는 이미지 빌드 시점
+기본값(localhost)이므로, 클러스터에서 쓰려면 빌드 인자로 다시 빌드하거나
+포트 포워딩으로 여십시오.
 
 ### Helm
 
@@ -176,9 +202,14 @@ helm install sunset-gateway deploy/helm/sunset-gateway \
   --namespace sunset-gateway --create-namespace \
   --set secrets.jwtSecret='<32자 이상 무작위 값>' \
   --set secrets.adminPassword='<최초 관리자 비밀번호>' \
-  --set secrets.postgresPassword='<PostgreSQL 비밀번호>' \
-  --set ingress.host=gateway.example.com
+  --set secrets.postgresPassword='<PostgreSQL 비밀번호>'
 ```
+
+Ingress는 기본값이 꺼져 있습니다. 도메인과 TLS Secret을 준비한 뒤
+`--set ingress.enabled=true --set ingress.host=<도메인>`으로 켜십시오.
+이미지 기본값은 Kubernetes 매니페스트와 같은 `ghcr.io/devsunset/*:latest`이며,
+직접 빌드해 올린 이미지로 `*.image.repository`와 태그를 맞추십시오.
+사설 레지스트리 인증은 `imagePullSecrets`로 지정합니다.
 
 이미 만들어 둔 Secret을 쓰려면 `--set secrets.existingSecret=<이름>`을 지정하십시오.
 외부 PostgreSQL·Redis를 쓰려면 `postgres.enabled=false`, `redis.enabled=false`와
@@ -232,6 +263,9 @@ bash scripts/smoke-test.sh   # 로그인 -> 라우트/클라이언트 생성 -> 
 ```
 
 스모크 테스트는 임시 라우트와 클라이언트를 만들고 끝나면 지웁니다.
+첫 로그인 비밀번호 변경이 강제된 계정으로 실행하면 임시로 바꿨다가
+원래 비밀번호로 되돌리며, 이 과정에서 강제 변경 상태는 해제됩니다.
+운영 계정에서는 실행 후 비밀번호를 직접 바꾸십시오.
 평문 호출, 세션 발급, v2 암호화 호출(응답 암호화 포함),
 인증 없는 호출 거부, 로그 기록을 확인합니다.
 CI도 compose 실스택을 띄워 같은 스크립트를 실행합니다.
@@ -333,7 +367,7 @@ Kubernetes/Helm은 이미지 태그를 올려 `helm upgrade`로 진행하고,
 
 ### 로그와 모니터링
 
-- 컨테이너 로그: `podman compose -f deploy/podman/compose.yaml logs -f`
+- 컨테이너 로그: `podman compose -f deploy/podman/compose.yaml --env-file .env logs -f`
 - 호출 로그와 집계: 콘솔의 로그·모니터링 메뉴, 관리자 API `/api/logs`
 - 로그 내보내기: `GET /api/logs/export?format=json|csv`
 - 감사 로그: 누가 설정을 바꿨는지 콘솔과 `/api/audit-logs`에서 확인

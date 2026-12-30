@@ -78,6 +78,47 @@ func (a *App) assertNotLastSuperAdmin(ctx context.Context, user *UserDoc) error 
 	return conflictError("마지막 최고 관리자는 삭제·비활성화할 수 없습니다.")
 }
 
+// actorCanGrant: 행위자가 보유하지 않은 권한은 누구에게도 부여할 수 없습니다.
+// (users:manage만으로 SUPER_ADMIN을 자신에게 부여하는 승격 차단)
+func actorCanGrant(rc *requestContext, permissions []string) bool {
+	for _, permission := range permissions {
+		if !contains(rc.AuthUser.Permissions, permission) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) permissionsOfRoleIDs(ctx context.Context, roleIDs []string) ([]string, error) {
+	roles, err := listTyped[RoleDoc](ctx, a.Store, "roles")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, role := range roles {
+		if contains(roleIDs, role.ID) {
+			out = append(out, role.Permissions...)
+		}
+	}
+	return out, nil
+}
+
+func (a *App) assertCanManageTargetUser(
+	ctx context.Context, rc *requestContext, target *UserDoc,
+) error {
+	if rc.AuthUser.ID == target.ID {
+		return nil
+	}
+	targetPermissions, err := a.permissionsOfRoleIDs(ctx, target.RoleIDs)
+	if err != nil {
+		return err
+	}
+	if !actorCanGrant(rc, targetPermissions) {
+		return forbiddenError("자신보다 높은 권한의 사용자는 관리할 수 없습니다.", "")
+	}
+	return nil
+}
+
 func (a *App) registerAdminRoutes(rt *router) {
 	// ---------- 사용자 ----------
 	rt.add(http.MethodGet, "/api/users",
@@ -129,6 +170,12 @@ func (a *App) registerAdminRoutes(rt *router) {
 			if err := checkString("password", *input.Password, 8, 200); err != nil {
 				return err
 			}
+			if err := checkPasswordLength("password", *input.Password); err != nil {
+				return err
+			}
+			if strings.ContainsAny(*input.Username, " \t\r\n") {
+				return validationError("username", "공백·제어문자를 포함할 수 없습니다")
+			}
 			ctx := r.Context()
 			users, err := listTyped[UserDoc](ctx, a.Store, "users")
 			if err != nil {
@@ -149,6 +196,13 @@ func (a *App) registerAdminRoutes(rt *router) {
 			roleIDs, err := a.resolveRoleIDs(ctx, roleNames, roleIDList)
 			if err != nil {
 				return err
+			}
+			grantPermissions, err := a.permissionsOfRoleIDs(ctx, roleIDs)
+			if err != nil {
+				return err
+			}
+			if !actorCanGrant(rc, grantPermissions) {
+				return forbiddenError("자신이 보유하지 않은 권한의 역할은 부여할 수 없습니다.", "")
 			}
 			hash, err := hashPassword(*input.Password)
 			if err != nil {
@@ -223,6 +277,11 @@ func (a *App) registerAdminRoutes(rt *router) {
 				}
 				user.DisplayName = *input.DisplayName
 			}
+			if err := a.assertCanManageTargetUser(ctx, rc, user); err != nil {
+				return err
+			}
+			originalRoleIDs := append([]string{}, user.RoleIDs...)
+			originalEnabled := user.Enabled
 			if input.Roles != nil || input.RoleIDs != nil {
 				roleNames, roleIDList := []string{}, []string{}
 				if input.Roles != nil {
@@ -235,25 +294,47 @@ func (a *App) registerAdminRoutes(rt *router) {
 				if err != nil {
 					return err
 				}
+				grantPermissions, err := a.permissionsOfRoleIDs(ctx, roleIDs)
+				if err != nil {
+					return err
+				}
+				if !actorCanGrant(rc, grantPermissions) {
+					return forbiddenError("자신이 보유하지 않은 권한의 역할은 부여할 수 없습니다.", "")
+				}
 				user.RoleIDs = roleIDs
 			}
 			if input.Enabled != nil {
-				if !*input.Enabled {
-					if err := a.assertNotLastSuperAdmin(ctx, user); err != nil {
-						return err
-					}
-				}
 				user.Enabled = *input.Enabled
+			}
+			// 마지막 최고 관리자가 역할 제거·비활성화로 사라지는 것을 막습니다.
+			roles, err := listTyped[RoleDoc](ctx, a.Store, "roles")
+			if err != nil {
+				return err
+			}
+			var superAdminID string
+			for _, role := range roles {
+				if role.Name == "SUPER_ADMIN" {
+					superAdminID = role.ID
+				}
+			}
+			wasSuperAdmin := superAdminID != "" && contains(originalRoleIDs, superAdminID) && originalEnabled
+			isSuperAdmin := superAdminID != "" && contains(user.RoleIDs, superAdminID) && user.Enabled
+			if wasSuperAdmin && !isSuperAdmin {
+				probe := *user
+				probe.RoleIDs = originalRoleIDs
+				probe.Enabled = originalEnabled
+				if err := a.assertNotLastSuperAdmin(ctx, &probe); err != nil {
+					return err
+				}
+			}
+			if originalEnabled && !user.Enabled {
+				user.TokenVersion++
 			}
 			user.UpdatedAt = nowIso()
 			if err := putTyped(ctx, a.Store, "users", id, *user); err != nil {
 				return err
 			}
 			a.audit(ctx, rc, "user.update", "user", &id, "사용자 수정: "+user.Username)
-			roles, err := listTyped[RoleDoc](ctx, a.Store, "roles")
-			if err != nil {
-				return err
-			}
 			writeJSON(w, 200, publicUser(user, roles))
 			return nil
 		}))
@@ -271,6 +352,9 @@ func (a *App) registerAdminRoutes(rt *router) {
 			}
 			if user == nil {
 				return notFoundError("사용자를 찾을 수 없습니다.")
+			}
+			if err := a.assertCanManageTargetUser(ctx, rc, user); err != nil {
+				return err
 			}
 			if err := a.assertNotLastSuperAdmin(ctx, user); err != nil {
 				return err
@@ -309,6 +393,9 @@ func (a *App) registerAdminRoutes(rt *router) {
 				if err := checkString("newPassword", *input.NewPassword, 8, 200); err != nil {
 					return err
 				}
+				if err := checkPasswordLength("newPassword", *input.NewPassword); err != nil {
+					return err
+				}
 				temporaryPassword = *input.NewPassword
 			} else {
 				random := make([]byte, 9)
@@ -321,8 +408,12 @@ func (a *App) registerAdminRoutes(rt *router) {
 			if err != nil {
 				return err
 			}
+			if err := a.assertCanManageTargetUser(ctx, rc, user); err != nil {
+				return err
+			}
 			user.PasswordHash = hash
 			user.MustChangePassword = true
+			user.TokenVersion++
 			user.UpdatedAt = nowIso()
 			if err := putTyped(ctx, a.Store, "users", id, *user); err != nil {
 				return err
@@ -390,6 +481,9 @@ func (a *App) registerAdminRoutes(rt *router) {
 				if !isPermissionCode(code) {
 					return badRequestError("알 수 없는 권한 코드가 포함되어 있습니다.", "")
 				}
+			}
+			if !actorCanGrant(rc, permissionList) {
+				return forbiddenError("자신이 보유하지 않은 권한은 역할에 부여할 수 없습니다.", "")
 			}
 			ctx := r.Context()
 			roles, err := listTyped[RoleDoc](ctx, a.Store, "roles")
@@ -501,6 +595,9 @@ func (a *App) registerAdminRoutes(rt *router) {
 					role.Permissions = *input.Permissions
 				}
 			}
+			if !actorCanGrant(rc, role.Permissions) {
+				return forbiddenError("자신이 보유하지 않은 권한은 역할에 부여할 수 없습니다.", "")
+			}
 			role.UpdatedAt = nowIso()
 			if err := putTyped(ctx, a.Store, "roles", id, *role); err != nil {
 				return err
@@ -563,29 +660,8 @@ func (a *App) registerAdminRoutes(rt *router) {
 				return validationError("values", "필수입니다")
 			}
 			values := normalizeJSONNumbers(rawValues).(map[string]any)
-			var unknownKeys []string
-			for key := range values {
-				if !isSettingKey(key) {
-					unknownKeys = append(unknownKeys, key)
-				}
-			}
-			if len(unknownKeys) > 0 {
-				return badRequestError("알 수 없는 설정 키입니다: "+strings.Join(unknownKeys, ", "), "")
-			}
-			for key, value := range values {
-				if strings.HasSuffix(key, "PerMinute") || strings.HasSuffix(key, "Threshold") ||
-					strings.HasSuffix(key, "ResetMs") || strings.HasSuffix(key, "retentionDays") ||
-					strings.HasSuffix(key, "maxBytes") || strings.HasSuffix(key, "ttlMinutes") {
-					number, isNumber := value.(float64)
-					if !isNumber || number < 0 {
-						return badRequestError("설정값이 올바르지 않습니다: "+key, "")
-					}
-				}
-				if key == "ai.enabled" || key == "gateway.allowPrivateUpstream" {
-					if _, isBool := value.(bool); !isBool {
-						return badRequestError("설정값이 올바르지 않습니다: "+key, "")
-					}
-				}
+			if err := validateSettingValues(values); err != nil {
+				return err
 			}
 			updated, err := a.Settings.Update(r.Context(), values)
 			if err != nil {
@@ -603,7 +679,7 @@ func (a *App) registerAdminRoutes(rt *router) {
 
 	// ---------- 설정 내보내기/가져오기 ----------
 	rt.add(http.MethodGet, "/api/admin/export",
-		a.requirePermission("settings:view", func(w http.ResponseWriter, r *http.Request, rc *requestContext) error {
+		a.requirePermission("settings:manage", func(w http.ResponseWriter, r *http.Request, rc *requestContext) error {
 			ctx := r.Context()
 			routes, err := listTyped[RouteDoc](ctx, a.Store, "routes")
 			if err != nil {
@@ -744,6 +820,12 @@ func (a *App) registerAdminRoutes(rt *router) {
 						}
 						if suggestion.Action.Value != nil {
 							route.RateLimitPerMinute = int(*suggestion.Action.Value)
+							if route.RateLimitPerMinute < 1 {
+								route.RateLimitPerMinute = 1
+							}
+							if route.RateLimitPerMinute > 1000000 {
+								route.RateLimitPerMinute = 1000000
+							}
 						} else {
 							route.RateLimitPerMinute = current * 2
 						}
@@ -751,11 +833,23 @@ func (a *App) registerAdminRoutes(rt *router) {
 					case "route.timeout":
 						if suggestion.Action.Value != nil && *suggestion.Action.Value != 0 {
 							route.TimeoutMs = int(*suggestion.Action.Value)
+							if route.TimeoutMs < 100 {
+								route.TimeoutMs = 100
+							}
+							if route.TimeoutMs > 300000 {
+								route.TimeoutMs = 300000
+							}
 							applied = fmt.Sprintf("%s 타임아웃을 %dms로 변경", route.Slug, route.TimeoutMs)
 						}
 					case "route.retry":
 						if suggestion.Action.Value != nil {
 							route.RetryCount = int(*suggestion.Action.Value)
+							if route.RetryCount < 0 {
+								route.RetryCount = 0
+							}
+							if route.RetryCount > 5 {
+								route.RetryCount = 5
+							}
 							applied = fmt.Sprintf("%s 재시도 횟수를 %d로 변경", route.Slug, route.RetryCount)
 						}
 					case "route.disable":

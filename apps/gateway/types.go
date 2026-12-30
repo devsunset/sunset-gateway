@@ -26,9 +26,11 @@ type UserDoc struct {
 	RoleIDs            []string `json:"roleIds"`
 	Enabled            bool     `json:"enabled"`
 	MustChangePassword bool     `json:"mustChangePassword"`
-	LastLoginAt        *string  `json:"lastLoginAt"`
-	CreatedAt          string   `json:"createdAt"`
-	UpdatedAt          string   `json:"updatedAt"`
+	// TokenVersion: 비밀번호 변경·초기화·로그아웃 시 증가해 기존 JWT를 폐기합니다.
+	TokenVersion int     `json:"tokenVersion,omitempty"`
+	LastLoginAt  *string `json:"lastLoginAt"`
+	CreatedAt    string  `json:"createdAt"`
+	UpdatedAt    string  `json:"updatedAt"`
 }
 
 type UpstreamDoc struct {

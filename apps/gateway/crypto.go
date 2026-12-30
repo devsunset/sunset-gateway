@@ -116,7 +116,7 @@ func (c *KeyCache) Resolve(client *ClientDoc, jwtSecret string) ([]byte, error) 
 	c.Misses++
 	c.mu.Unlock()
 
-	keyB64, err := decryptAtRest(*client.EncryptionKeyEncrypted, jwtSecret)
+	keyB64, err := decryptAtRestForClient(*client.EncryptionKeyEncrypted, jwtSecret, client.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +126,10 @@ func (c *KeyCache) Resolve(client *ClientDoc, jwtSecret string) ([]byte, error) 
 	}
 	if len(key) != 32 {
 		return nil, errors.New("암호화 키 길이가 올바르지 않습니다.")
+	}
+	if client.EncryptionKeyFingerprint != nil &&
+		keyFingerprint(key) != *client.EncryptionKeyFingerprint {
+		return nil, errors.New("암호화 키 지문이 일치하지 않습니다.")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

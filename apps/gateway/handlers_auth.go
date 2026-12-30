@@ -26,13 +26,34 @@ func (a *App) registerAuthRoutes(rt *router) {
 		}
 		ctx := r.Context()
 
-		// 로그인 실패 잠금: 계정+IP 기준 5분 안에 5회 실패하면 잠급니다(kv 공유).
-		limitKey := "login-fail:" + input.Username + ":" + rc.ClientIP
-		failures := 0
-		if raw, ok, err := a.Kv.Get(ctx, limitKey); err == nil && ok {
-			failures, _ = strconv.Atoi(raw)
+		// 로그인 실패 잠금(kv 공유): 계정+IP 5회, 계정 전체 20회(분산 IP 공격),
+		// IP 전체 50회(크리덴셜 스터핑)를 5분 윈도우로 제한합니다.
+		userKey := sha256Hex(input.Username)[:16]
+		limitKeys := []struct {
+			key       string
+			threshold int
+		}{
+			{"login-fail:" + userKey + ":" + rc.ClientIP, 5},
+			{"login-fail-user:" + userKey, 20},
+			{"login-fail-ip:" + rc.ClientIP, 50},
 		}
-		if failures >= 5 {
+		locked := false
+		for _, limit := range limitKeys {
+			raw, ok, err := a.Kv.Get(ctx, limit.key)
+			if err != nil && a.Kv.Kind() == "redis" {
+				// 잠금 저장소 장애 시 무제한 시도를 허용하지 않습니다.
+				return &ApiError{Status: 503, Code: "LOGIN_UNAVAILABLE",
+					Message: "로그인 서비스를 일시적으로 사용할 수 없습니다."}
+			}
+			failures := 0
+			if ok {
+				failures, _ = strconv.Atoi(raw)
+			}
+			if failures >= limit.threshold {
+				locked = true
+			}
+		}
+		if locked {
 			w.Header().Set("Retry-After", "300")
 			writeJSON(w, 429, map[string]any{
 				"error": map[string]any{
@@ -54,9 +75,24 @@ func (a *App) registerAuthRoutes(rt *router) {
 				break
 			}
 		}
-		ok := user != nil && user.Enabled && verifyPassword(input.Password, user.PasswordHash)
+		// bcrypt CPU 고갈 방지: 동시 로그인 검증 수를 제한합니다.
+		select {
+		case a.loginSem <- struct{}{}:
+			defer func() { <-a.loginSem }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		// 존재하지 않는 사용자도 bcrypt 비용을 치러 존재 여부가 타이밍으로 새지 않게 합니다.
+		hashToVerify := dummyPasswordHash
+		if user != nil {
+			hashToVerify = user.PasswordHash
+		}
+		passwordOK := verifyPassword(input.Password, hashToVerify)
+		ok := user != nil && user.Enabled && passwordOK
 		if !ok {
-			_, _ = a.Kv.Increment(ctx, limitKey, 300)
+			for _, limit := range limitKeys {
+				_, _ = a.Kv.Increment(ctx, limit.key, 300)
+			}
 			var userID *string
 			if user != nil {
 				userID = &user.ID
@@ -65,7 +101,8 @@ func (a *App) registerAuthRoutes(rt *router) {
 			return errUnauthorized("사용자 이름 또는 비밀번호가 올바르지 않습니다.", "LOGIN_FAILED")
 		}
 
-		_ = a.Kv.Delete(ctx, limitKey)
+		_ = a.Kv.Delete(ctx, limitKeys[0].key)
+		_ = a.Kv.Delete(ctx, limitKeys[1].key)
 		now := nowIso()
 		user.LastLoginAt = &now
 		user.UpdatedAt = now
@@ -83,7 +120,8 @@ func (a *App) registerAuthRoutes(rt *router) {
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name: "sunset_token", Value: token, HttpOnly: true,
-			SameSite: http.SameSiteLaxMode, Path: "/", MaxAge: 8 * 60 * 60,
+			Secure:   rc.Protocol == "https",
+			SameSite: http.SameSiteStrictMode, Path: "/", MaxAge: 8 * 60 * 60,
 		})
 		rc.AuthUser = authUser
 		a.audit(ctx, rc, "auth.login", "user", &user.ID, "로그인: "+user.Username)
@@ -139,6 +177,9 @@ func (a *App) registerAuthRoutes(rt *router) {
 			if err := checkString("newPassword", input.NewPassword, 8, 200); err != nil {
 				return err
 			}
+			if err := checkPasswordLength("newPassword", input.NewPassword); err != nil {
+				return err
+			}
 			ctx := r.Context()
 			user, err := getTyped[UserDoc](ctx, a.Store, "users", rc.AuthUser.ID)
 			if err != nil {
@@ -159,19 +200,43 @@ func (a *App) registerAuthRoutes(rt *router) {
 			}
 			user.PasswordHash = hash
 			user.MustChangePassword = false
+			user.TokenVersion++
 			user.UpdatedAt = nowIso()
 			if err := putTyped(ctx, a.Store, "users", user.ID, *user); err != nil {
 				return err
 			}
 			a.audit(ctx, rc, "auth.change-password", "user", &user.ID, "비밀번호 변경")
-			writeJSON(w, 200, map[string]any{"ok": true, "mustChangePassword": false})
+			// 기존 토큰은 폐기되고, 현재 세션용 새 토큰을 발급합니다.
+			token, err := signToken(a.Config, user)
+			if err != nil {
+				return err
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name: "sunset_token", Value: token, HttpOnly: true,
+				Secure:   rc.Protocol == "https",
+				SameSite: http.SameSiteStrictMode, Path: "/", MaxAge: 8 * 60 * 60,
+			})
+			writeJSON(w, 200, map[string]any{
+				"ok": true, "mustChangePassword": false, "token": token,
+			})
 			return nil
 		}))
 
 	rt.add(http.MethodPost, "/api/auth/logout", func(w http.ResponseWriter, r *http.Request, rc *requestContext) error {
+		// 제시된 토큰을 서버에서도 폐기합니다(복사본 재사용 방지, 전체 세션 로그아웃).
+		if token := extractToken(r); token != "" {
+			if claims, err := verifyToken(a.Config, token); err == nil {
+				if user, err := getTyped[UserDoc](r.Context(), a.Store, "users", claims.Subject); err == nil && user != nil &&
+					claims.TokenVersion == user.TokenVersion {
+					user.TokenVersion++
+					user.UpdatedAt = nowIso()
+					_ = putTyped(r.Context(), a.Store, "users", user.ID, *user)
+				}
+			}
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name: "sunset_token", Value: "", Path: "/", MaxAge: -1,
-			HttpOnly: true, SameSite: http.SameSiteLaxMode,
+			HttpOnly: true, Secure: rc.Protocol == "https", SameSite: http.SameSiteStrictMode,
 		})
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return nil

@@ -18,7 +18,7 @@ fi
 hits="$(printf '%s\n' "$FILES" \
   | grep -v '^docs/audit\.md$' \
   | grep -v '^scripts/check-legacy\.sh$' \
-  | xargs grep -n -i -- "$PATTERN" 2>/dev/null || true)"
+  | tr '\n' '\0' | xargs -0 grep -n -i -- "$PATTERN" 2>/dev/null || true)"
 
 if [ -n "$hits" ]; then
   echo "[잔존 검사 실패] 옛 명칭이 남아 있습니다(docs/audit.md 제외):"

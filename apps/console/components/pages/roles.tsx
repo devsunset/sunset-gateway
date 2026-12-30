@@ -4,11 +4,12 @@ import { Check, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-r
 import { del, get, post, put, qs } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { asArray, fmtDate } from "@/lib/format";
+import { L } from "@/lib/i18n";
 import { ConfirmModal, EmptyState, ErrorState, LoadingState, Modal, Pagination, SearchInput, useDebounced, useToast } from "@/components/ui";
 import type { Page, PermissionItem, RoleItem } from "@/lib/types";
 
 export default function RolesPage() {
-  const { can } = useAuth(); const toast = useToast(); const manage = can("roles:manage");
+  const { can, lang } = useAuth(); const toast = useToast(); const manage = can("roles:manage");
   const [items, setItems] = useState<RoleItem[]>([]); const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1); const [q, setQ] = useState(""); const dq = useDebounced(q);
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
@@ -47,7 +48,7 @@ export default function RolesPage() {
     setBusy(true); setFormError("");
     try {
       if (editing) { await put(`/api/roles/${editing.id}`, { name: name.trim(), description, permissions: selected }); toast("역할을 수정했습니다. 변경된 권한은 다음 로그인·토큰 갱신부터 반영될 수 있습니다."); }
-      else { await post("/api/roles", { name: name.trim(), description, permissions: selected }); toast("역할을 등록했습니다."); }
+      else { await post("/api/roles", { name: name.trim(), description, permissions: selected }); toast(L(lang, "역할을 등록했습니다.", "Role created.")); }
       setEditing(undefined); await load();
     } catch (e) { setFormError(e instanceof Error ? e.message : "저장에 실패했습니다."); }
     finally { setBusy(false); }
@@ -57,28 +58,28 @@ export default function RolesPage() {
   return (
     <div>
       <div className="page-head">
-        <div><h1>역할·권한</h1><div className="desc">메뉴·화면·API가 같은 권한 코드를 씁니다. 권한이 없는 메뉴는 숨겨지고 직접 URL 접근도 거부됩니다.</div></div>
+        <div><h1>{L(lang, "역할·권한", "Roles & Permissions")}</h1><div className="desc">{L(lang, "메뉴·화면·API가 같은 권한 코드를 씁니다. 권한이 없는 메뉴는 숨겨지고 직접 URL 접근도 거부됩니다.", "Menus, screens, and APIs share the same permission codes. Menus without permission are hidden and direct URLs are denied.")}</div></div>
         <span className="spacer" />
-        <button type="button" className="btn" onClick={load}><RefreshCw size={15} />새로고침</button>
-        {manage && <button type="button" className="btn btn-primary" onClick={() => { setName(""); setDescription(""); setSelected([]); setFormError(""); setEditing(null); }}><Plus size={15} />역할 등록</button>}
+        <button type="button" className="btn" onClick={load}><RefreshCw size={15} />{L(lang, "새로고침", "Refresh")}</button>
+        {manage && <button type="button" className="btn btn-primary" onClick={() => { setName(""); setDescription(""); setSelected([]); setFormError(""); setEditing(null); }}><Plus size={15} />{L(lang, "역할 등록", "New role")}</button>}
       </div>
-      <div className="toolbar"><SearchInput value={q} onChange={setQ} placeholder="역할 이름 검색" /></div>
+      <div className="toolbar"><SearchInput value={q} onChange={setQ} placeholder={L(lang, "역할 이름 검색", "Search role name")} /></div>
       <div className="card">
-        {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={load} /> : items.length === 0 ? <EmptyState message="조건에 맞는 역할이 없습니다." /> : (
+        {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={load} /> : items.length === 0 ? <EmptyState message={L(lang, "조건에 맞는 역할이 없습니다.", "No roles match the filters.")} /> : (
           <>
-            <div className="table-wrap"><table className="tbl">
-              <thead><tr><th>역할</th><th>권한</th><th>등록일</th><th style={{ textAlign: "right" }}>작업</th></tr></thead>
+            <div className="table-wrap"><table className="tbl tbl-roles">
+              <thead><tr><th>{L(lang, "역할", "Role")}</th><th>{L(lang, "권한", "Permissions")}</th><th>{L(lang, "등록일", "Created")}</th><th style={{ textAlign: "right" }}>{L(lang, "작업", "Actions")}</th></tr></thead>
               <tbody>{items.map((r) => (
                 <tr key={r.id}>
-                  <td><div style={{ fontWeight: 600 }}>{r.name}{r.isSystem && <span className="badge accent" style={{ marginLeft: 7 }}>시스템</span>}</div>
+                  <td><div style={{ fontWeight: 600 }}>{r.name}{(r.isSystem ?? r.system) && <span className="badge accent" style={{ marginLeft: 7 }}>{L(lang, "시스템", "System")}</span>}</div>
                     <div className="small muted">{r.description || "-"}</div></td>
                   <td><div style={{ display: "flex", gap: 5, flexWrap: "wrap", maxWidth: 520 }}>
-                    {(r.permissions || []).length ? r.permissions.map((p) => <span key={p} className="badge mono">{p}</span>) : <span className="muted small">권한 없음</span>}
+                    {(r.permissions || []).length ? r.permissions.map((p) => <span key={p} className="badge mono">{p}</span>) : <span className="muted small">{L(lang, "권한 없음", "No permissions")}</span>}
                   </div></td>
                   <td className="small muted" style={{ whiteSpace: "nowrap" }}>{fmtDate(r.createdAt)}</td>
                   <td><div className="row-actions">{manage && <>
-                    <button type="button" className="btn btn-sm" onClick={() => openEdit(r)}><Pencil size={14} />수정</button>
-                    <button type="button" className="btn btn-sm btn-danger" disabled={!!r.isSystem} title={r.isSystem ? "시스템 역할은 삭제할 수 없습니다" : undefined} onClick={() => setDeleting(r)}><Trash2 size={14} />삭제</button>
+                    <button type="button" className="btn btn-sm" onClick={() => openEdit(r)}><Pencil size={14} />{L(lang, "수정", "Edit")}</button>
+                    <button type="button" className="btn btn-sm btn-danger" disabled={!!(r.isSystem ?? r.system)} title={(r.isSystem ?? r.system) ? L(lang, "시스템 역할은 삭제할 수 없습니다", "System roles cannot be deleted") : undefined} onClick={() => setDeleting(r)}><Trash2 size={14} />{L(lang, "삭제", "Delete")}</button>
                   </>}</div></td>
                 </tr>
               ))}</tbody></table></div>
@@ -88,17 +89,17 @@ export default function RolesPage() {
       </div>
 
       {editing !== undefined && (
-        <Modal wide title={editing ? `역할 수정 — ${editing.name}` : "역할 등록"} onClose={() => setEditing(undefined)} footer={<>
-          <span className="muted small" style={{ marginRight: "auto" }}><ShieldCheck size={14} style={{ verticalAlign: -2 }} /> 선택한 권한 {selected.length}개</span>
-          <button type="button" className="btn" onClick={() => setEditing(undefined)} disabled={busy}><X size={15} />취소</button>
-          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}><Check size={15} />{busy ? "저장 중…" : "저장"}</button>
+        <Modal wide title={editing ? L(lang, `역할 수정 — ${editing.name}`, `Edit role — ${editing.name}`) : L(lang, "역할 등록", "New role")} onClose={() => setEditing(undefined)} footer={<>
+          <span className="muted small" style={{ marginRight: "auto" }}><ShieldCheck size={14} style={{ verticalAlign: -2 }} /> {L(lang, `선택한 권한 ${selected.length}개`, `${selected.length} permissions selected`)}</span>
+          <button type="button" className="btn" onClick={() => setEditing(undefined)} disabled={busy}><X size={15} />{L(lang, "취소", "Cancel")}</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}><Check size={15} />{busy ? L(lang, "저장 중…", "Saving…") : L(lang, "저장", "Save")}</button>
         </>}>
           {formError && <div className="alert error">{formError}</div>}
           <div className="form-grid">
-            <div className="field"><label>역할 이름</label><input className="input" value={name} placeholder="operator" onChange={(e) => setName(e.target.value)} /></div>
-            <div className="field"><label>설명</label><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} /></div>
+            <div className="field"><label>{L(lang, "역할 이름", "Role name")}</label><input className="input" value={name} placeholder="operator" onChange={(e) => setName(e.target.value)} /></div>
+            <div className="field"><label>{L(lang, "설명", "Description")}</label><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} /></div>
           </div>
-          <div className="field"><label>권한 매트릭스</label>
+          <div className="field"><label>{L(lang, "권한 매트릭스", "Permission matrix")}</label>
             {permissions.length === 0 ? <div className="alert warn">권한 목록(/api/permissions)을 불러오지 못했습니다. 백엔드 상태를 확인해 주세요.</div> :
               groups.map(([group, perms]) => (
                 <div key={group}>
@@ -118,9 +119,9 @@ export default function RolesPage() {
         </Modal>
       )}
       {deleting && (
-        <ConfirmModal title="역할 삭제" danger busy={busy} message={`'${deleting.name}' 역할을 삭제하시겠습니까? 이 역할을 가진 사용자는 해당 권한을 잃습니다.`}
+        <ConfirmModal title={L(lang, "역할 삭제", "Delete role")} danger busy={busy} message={`'${deleting.name}' 역할을 삭제하시겠습니까? 이 역할을 가진 사용자는 해당 권한을 잃습니다.`}
           onClose={() => setDeleting(null)}
-          onConfirm={async () => { setBusy(true); try { await del(`/api/roles/${deleting.id}`); toast("역할을 삭제했습니다."); setDeleting(null); await load(); } catch (e) { toast(e instanceof Error ? e.message : "삭제에 실패했습니다.", "error"); } finally { setBusy(false); } }} />
+          onConfirm={async () => { setBusy(true); try { await del(`/api/roles/${deleting.id}`); toast(L(lang, "역할을 삭제했습니다.", "Role deleted.")); setDeleting(null); await load(); } catch (e) { toast(e instanceof Error ? e.message : "삭제에 실패했습니다.", "error"); } finally { setBusy(false); } }} />
       )}
     </div>
   );

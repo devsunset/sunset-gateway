@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Activity, BarChart3, Bot, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Moon, Route, ScrollText, Settings, ShieldCheck, Smartphone, Sun, Sunset, Users, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { t } from "@/lib/i18n";
+import { L, t } from "@/lib/i18n";
 import { post } from "@/lib/api";
 import { DeniedState, LoadingState, Logo, Modal, useToast } from "./ui";
 import type { Lang, Skin } from "@/lib/types";
@@ -29,22 +29,27 @@ function ChangePasswordModal() {
   const [cur, setCur] = useState(""); const [next, setNext] = useState(""); const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const submit = async () => {
-    if (next.length < 8) { setError("새 비밀번호는 8자 이상이어야 합니다."); return; }
-    if (next !== confirm) { setError("새 비밀번호 확인이 일치하지 않습니다."); return; }
+    if (next.length < 8) { setError(L(lang, "새 비밀번호는 8자 이상이어야 합니다.", "New password must be at least 8 characters.")); return; }
+    if (next !== confirm) { setError(L(lang, "새 비밀번호 확인이 일치하지 않습니다.", "Password confirmation does not match.")); return; }
     setBusy(true); setError("");
-    try { await post("/api/auth/change-password", { currentPassword: cur, newPassword: next }); toast("비밀번호를 변경했습니다."); clearMustChange(); }
-    catch (e) { setError(e instanceof Error ? e.message : "변경에 실패했습니다."); }
+    try {
+      // 비밀번호 변경 시 기존 토큰이 폐기되고 새 토큰이 발급되므로 반드시 교체 저장합니다.
+      const res = await post<{ token?: string }>("/api/auth/change-password", { currentPassword: cur, newPassword: next });
+      if (res?.token) { try { localStorage.setItem("sg-token", res.token); } catch { /* noop */ } }
+      toast(L(lang, "비밀번호를 변경했습니다.", "Password changed.")); clearMustChange();
+    }
+    catch (e) { setError(e instanceof Error ? e.message : L(lang, "변경에 실패했습니다.", "Change failed.")); }
     finally { setBusy(false); }
   };
   return (
-    <Modal title="비밀번호 변경 필요" onClose={() => undefined} footer={
-      <button type="button" className="btn btn-primary" disabled={busy || !cur || !next} onClick={submit}><KeyRound size={15} />변경하고 시작하기</button>
+    <Modal title={L(lang, "비밀번호 변경 필요", "Password change required")} hideClose onClose={() => undefined} footer={
+      <button type="button" className="btn btn-primary" disabled={busy || !cur || !next} onClick={submit}><KeyRound size={15} />{L(lang, "변경하고 시작하기", "Change and continue")}</button>
     }>
-      <p className="muted" style={{ marginTop: 0 }}>첫 로그인입니다. 보안을 위해 비밀번호를 변경해야 콘솔을 사용할 수 있습니다.</p>
+      <p className="muted" style={{ marginTop: 0 }}>{L(lang, "첫 로그인입니다. 보안을 위해 비밀번호를 변경해야 콘솔을 사용할 수 있습니다.", "First sign-in. Change your password to use the console.")}</p>
       {error && <div className="alert error">{error}</div>}
-      <div className="field"><label>현재 비밀번호</label><input type="password" className="input" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" /></div>
-      <div className="field"><label>새 비밀번호 <span className="hint">(8자 이상)</span></label><input type="password" className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" /></div>
-      <div className="field"><label>새 비밀번호 확인</label><input type="password" className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} /></div>
+      <div className="field"><label>{L(lang, "현재 비밀번호", "Current password")}</label><input type="password" className="input" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" /></div>
+      <div className="field"><label>{L(lang, "새 비밀번호", "New password")} <span className="hint">{L(lang, "(8자 이상)", "(8+ characters)")}</span></label><input type="password" className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" /></div>
+      <div className="field"><label>{L(lang, "새 비밀번호 확인", "Confirm new password")}</label><input type="password" className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} /></div>
       <span className="hide-sm" data-lang={lang} />
     </Modal>
   );
@@ -71,7 +76,7 @@ export function Shell({ titleKey, perm, children }: { titleKey: string; perm?: s
       <aside className={`sidebar ${open ? "open" : "closed"}`} style={{ marginLeft: undefined }}>
         <div className="brand"><Logo /><div><div className="brand-name">SUNSET</div><div className="brand-sub">GATEWAY</div></div>
           <span style={{ flex: 1 }} />
-          <button type="button" className="btn btn-ghost btn-icon btn-sm hide-sm" onClick={() => setOpen(false)} aria-label="메뉴 닫기"><X size={16} /></button>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm hide-sm" onClick={() => setOpen(false)} aria-label={L(lang, "메뉴 닫기", "Close menu")}><X size={16} /></button>
         </div>
         <nav className="nav">
           {NAV.filter((n) => auth.can(n.perm)).map((n) => (
@@ -91,7 +96,7 @@ export function Shell({ titleKey, perm, children }: { titleKey: string; perm?: s
       </aside>
       <div className="main">
         <header className="topbar">
-          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setOpen((v) => !v)} aria-label="메뉴"><Menu size={18} /></button>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={() => setOpen((v) => !v)} aria-label={L(lang, "메뉴", "Menu")}><Menu size={18} /></button>
           <span className="topbar-title">{t(lang, titleKey)}</span>
           <span className="topbar-spacer" />
           <div className="seg hide-sm" role="group" aria-label={t(lang, "skin")}>
@@ -107,7 +112,10 @@ export function Shell({ titleKey, perm, children }: { titleKey: string; perm?: s
           <button type="button" className="btn" onClick={auth.signOut}><LogOut size={15} /><span className="hide-sm">{t(lang, "logout")}</span></button>
         </header>
         <main className="content">
-          {auth.can(perm) ? children : <DeniedState />}
+          {/* 비밀번호 변경 전에는 본문을 렌더하지 않습니다. 렌더하면 각 화면이 API를 호출해 403 오류와 오류 화면이 모달 뒤에 쌓입니다. */}
+          {auth.mustChangePassword
+            ? <div className="card"><div className="state"><div className="state-title">{L(lang, "비밀번호를 먼저 변경해 주세요", "Change your password first")}</div><div>{L(lang, "변경이 끝나면 이 화면을 바로 사용할 수 있습니다.", "This screen unlocks as soon as the change is done.")}</div></div></div>
+            : auth.can(perm) ? children : <DeniedState />}
         </main>
       </div>
       {auth.mustChangePassword && <ChangePasswordModal />}

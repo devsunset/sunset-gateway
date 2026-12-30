@@ -34,6 +34,33 @@ type KvStore interface {
 type MemoryKv struct {
 	mu   sync.Mutex
 	data map[string]memoryKvEntry
+	// order는 FIFO 축출 순서입니다(상한 도달 시 오래된 키부터 제거).
+	order []string
+}
+
+const memoryKvMaxEntries = 50000
+
+func (k *MemoryKv) trackLocked(key string) {
+	if _, exists := k.data[key]; exists {
+		return
+	}
+	// 만료·삭제된 키가 order에 영원히 쌓이지 않게 주기적으로 압축합니다.
+	// (속도 제한·세션 키는 계속 새로 생기므로 방치하면 메모리 누수가 됩니다.)
+	if len(k.order) > memoryKvMaxEntries*2 {
+		kept := k.order[:0]
+		for _, candidate := range k.order {
+			if _, exists := k.data[candidate]; exists {
+				kept = append(kept, candidate)
+			}
+		}
+		k.order = kept
+	}
+	k.order = append(k.order, key)
+	for len(k.data) >= memoryKvMaxEntries && len(k.order) > 0 {
+		oldest := k.order[0]
+		k.order = k.order[1:]
+		delete(k.data, oldest)
+	}
 }
 
 type memoryKvEntry struct {
@@ -52,6 +79,7 @@ func (k *MemoryKv) Close() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.data = map[string]memoryKvEntry{}
+	k.order = nil
 	return nil
 }
 
@@ -77,6 +105,7 @@ func (k *MemoryKv) Get(_ context.Context, key string) (string, bool, error) {
 func (k *MemoryKv) Set(_ context.Context, key, value string, ttlSeconds float64) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.trackLocked(key)
 	k.data[key] = memoryKvEntry{
 		value:     value,
 		expiresAt: time.Now().Add(time.Duration(ttlSeconds * float64(time.Second))),
@@ -100,6 +129,7 @@ func (k *MemoryKv) IncrementBy(_ context.Context, key string, amount int64, ttlS
 	defer k.mu.Unlock()
 	entry, ok := k.aliveLocked(key)
 	if !ok {
+		k.trackLocked(key)
 		k.data[key] = memoryKvEntry{
 			value:     strconv.FormatInt(amount, 10),
 			expiresAt: time.Now().Add(time.Duration(ttlSeconds * float64(time.Second))),
@@ -239,6 +269,9 @@ func (rc *redisConn) readReply() (any, error) {
 		if err != nil || length < 0 {
 			return nil, nil
 		}
+		if length > 16*1024*1024 {
+			return nil, errors.New("Redis 응답이 너무 큽니다")
+		}
 		buf := make([]byte, length+2)
 		total := 0
 		for total < len(buf) {
@@ -253,6 +286,9 @@ func (rc *redisConn) readReply() (any, error) {
 		length, err := strconv.Atoi(payload)
 		if err != nil || length < 0 {
 			return nil, nil
+		}
+		if length > 1024 {
+			return nil, errors.New("Redis 응답이 너무 큽니다")
 		}
 		items := make([]any, length)
 		for i := range items {

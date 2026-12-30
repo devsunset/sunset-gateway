@@ -27,8 +27,9 @@ const SDK_DIST = join(ROOT, 'sdk', 'typescript', 'dist', 'index.js');
 const SDK_SRC = join(ROOT, 'sdk', 'typescript', 'src', 'index.ts');
 const TSX_LOADER = join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs');
 
-// 로컬 데모 전용 기본값입니다. apps/gateway/src/config.ts의 DEMO_*와 같습니다.
-// 운영에서는 데모 클라이언트를 삭제하고 콘솔에서 발급한 키를 쓰십시오.
+// 로컬 데모 전용 기본값입니다. apps/gateway/config.go의 demo* 상수와 같습니다.
+// 운영에서는 SEED_DEMO=false로 재시작한 뒤 데모 클라이언트를 삭제하고
+// 콘솔에서 발급한 키를 쓰십시오(시드가 켜져 있으면 재시작 때 다시 생깁니다).
 const DEMO_API_KEY = 'sg_demo_local_only_change_me';
 const DEMO_ENCRYPTION_KEY = Buffer.from('0123456789abcdef0123456789abcdef', 'utf8').toString('base64');
 
@@ -130,6 +131,9 @@ function resolveConfig(args) {
   }
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     throw new UsageError(`--base-url은 http 또는 https 주소여야 합니다: ${baseUrl}`);
+  }
+  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
+    throw new UsageError(`--base-url은 경로 없는 오리진 주소여야 합니다(예: https://gateway.example.com): ${baseUrl}`);
   }
   const loopback = isLoopback(baseUrl);
 
@@ -938,6 +942,11 @@ async function main() {
     failed: runner.steps.filter((s) => s.status === 'fail').length,
     skipped: runner.steps.filter((s) => s.status === 'skip').length,
   };
+  // 암호화 키가 없어 건너뛴 단계는 검증되지 않은 것이므로 성공으로 치지 않습니다.
+  // (--load 0으로 명시적으로 끈 부하 단계만 예외입니다.)
+  const unexpectedSkips = runner.steps.filter(
+    (s) => s.status === 'skip' && !(s.scenario === 'load' && config.load === 0),
+  ).length;
   const durationMs = Math.round(performance.now() - started);
   print('');
   print(
@@ -946,11 +955,11 @@ async function main() {
       (summary.skipped > 0 ? yellow(` · ${summary.skipped} 건너뜀`) : '') +
       ` · 전체 ${formatMs(durationMs)}`,
   );
-  print(dim(`콘솔 로그에서 이 실행만 보려면 검색어에 sunset-cli-${runner.runId} 를 넣으십시오.`));
+  print(dim(`콘솔 요청 로그에서 이 실행만 보려면 검색어에 sunset-cli-${runner.runId} 를 넣으십시오.`));
 
   if (config.json) {
     const report = {
-      ok: summary.failed === 0,
+      ok: summary.failed === 0 && unexpectedSkips === 0,
       runId: runner.runId,
       baseUrl: config.baseUrl,
       route: config.route,
@@ -965,7 +974,7 @@ async function main() {
     };
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   }
-  if (summary.failed > 0) process.exitCode = 1;
+  if (summary.failed > 0 || unexpectedSkips > 0) process.exitCode = 1;
 }
 
 main().catch((error) => {

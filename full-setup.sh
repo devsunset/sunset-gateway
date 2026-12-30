@@ -53,8 +53,25 @@ random_secret() {
 
 read_env() {
   # .env에서 키 값을 읽습니다(없으면 빈 문자열).
+  # Windows에서 만든 .env의 CRLF와 따옴표로 감싼 값도 정리합니다.
   [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+  local value
+  value="$(sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r')"
+  case "$value" in
+    \"*\") value="${value#\"}"; value="${value%\"}" ;;
+    \'*\') value="${value#\'}"; value="${value%\'}" ;;
+  esac
+  printf '%s' "$value"
+}
+
+# .env의 키를 한 줄로 교체합니다(중복 키를 남기지 않습니다).
+set_env_value() {
+  local key="$1" value="$2" tmp
+  tmp="$(mktemp "./.env.tmp.XXXXXX")" || return 1
+  grep -v "^$key=" "$ENV_FILE" > "$tmp" || true
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$ENV_FILE"
 }
 
 # ---------------------------------------------------------------- Podman 확인
@@ -87,6 +104,8 @@ install_podman() {
 ensure_podman() {
   if ! command -v podman >/dev/null 2>&1; then
     install_podman || die "Podman을 자동 설치하지 못했습니다. https://podman.io/docs/installation 에서 설치한 뒤 다시 실행하십시오."
+    hash -r 2>/dev/null || true
+    command -v podman >/dev/null 2>&1 || die "Podman을 설치했지만 이 터미널의 PATH에 아직 없습니다. 새 터미널을 열어 다시 실행하십시오."
   fi
   log "Podman 확인: $(podman --version 2>/dev/null || echo '버전 확인 불가')"
 
@@ -129,6 +148,10 @@ detect_compose() {
     COMPOSE=("$HOME/.local/bin/podman-compose")
     return 0
   fi
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import podman_compose' >/dev/null 2>&1; then
+    COMPOSE=(python3 -m podman_compose)
+    return 0
+  fi
   return 1
 }
 
@@ -143,7 +166,8 @@ ensure_compose() {
   [ -z "$pip" ] && command -v pip >/dev/null 2>&1 && pip="pip"
   if [ -n "$pip" ]; then
     "$pip" install --user podman-compose || "$pip" install podman-compose || true
-  elif command -v brew >/dev/null 2>&1; then
+  fi
+  if ! detect_compose && command -v brew >/dev/null 2>&1; then
     brew install podman-compose || true
   fi
   if detect_compose; then
@@ -161,11 +185,21 @@ compose() {
 ensure_env() {
   if [ -f "$ENV_FILE" ]; then
     log "기존 .env를 재사용합니다(비밀값과 관리자 계정 유지)."
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+    # 예제 파일의 change-me 비밀값으로는 기동하지 않습니다(알려진 값으로 열리는 사고 방지).
+    local key value
+    for key in JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD DATABASE_URL; do
+      value="$(read_env "$key")"
+      case "$value" in
+        *change-me*)
+          die ".env의 $key가 예제 값(change-me)입니다. 실제 무작위 값으로 바꾸거나, .env를 지우고 다시 실행해 자동 생성하십시오."
+          ;;
+      esac
+    done
     # 빠진 필수 키만 보충합니다. 기존 값은 건드리지 않습니다.
-    local key
     for key in JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD; do
       if [ -z "$(read_env "$key")" ]; then
-        echo "$key=$(random_secret 24)" >> "$ENV_FILE"
+        set_env_value "$key" "$(random_secret 24)"
         log ".env에 $key를 새로 생성했습니다."
       fi
     done
@@ -188,6 +222,9 @@ ensure_env() {
   postgres_password="$(random_secret 18)"
   jwt_secret="$(random_secret 32)"
   admin_password="$(random_secret 12)"
+  if [ "${#postgres_password}" -lt 32 ] || [ "${#jwt_secret}" -lt 64 ] || [ "${#admin_password}" -lt 24 ]; then
+    die "비밀값 생성에 실패했습니다. openssl이 있는지 확인하십시오."
+  fi
   cat > "$ENV_FILE" <<EOF
 # SUNSET GATEWAY 로컬 설정 - full-setup이 생성했습니다. 비밀값을 공유·커밋하지 마십시오.
 POSTGRES_DB=sunset_gateway
@@ -234,9 +271,11 @@ maybe_reset() {
     esac
   fi
   log "기존 스택과 볼륨을 삭제합니다."
-  if [ -f "$ENV_FILE" ]; then
-    compose down -v --remove-orphans >/dev/null 2>&1 || true
+  if [ ! -f "$ENV_FILE" ]; then
+    # compose 정의가 .env를 요구하므로 임시 파일을 만들어 볼륨까지 지웁니다.
+    printf 'POSTGRES_PASSWORD=reset-placeholder\n' > "$ENV_FILE"
   fi
+  compose down -v --remove-orphans >/dev/null 2>&1 || warn "기존 스택 종료에 실패했습니다. 볼륨이 남아 있으면 다음 기동에서 비밀번호 불일치가 날 수 있습니다."
   rm -f "$ENV_FILE"
 }
 
@@ -247,25 +286,36 @@ http_ok() {
   elif command -v wget >/dev/null 2>&1; then
     wget -q -O /dev/null -T 5 "$1" 2>/dev/null
   else
-    return 1
+    # curl/wget이 없는 최소 환경용 폴백: bash /dev/tcp로 상태 줄만 확인합니다.
+    local url="$1" hostport path port status
+    hostport="${url#http://}"; path="/${hostport#*/}"; hostport="${hostport%%/*}"
+    port="${hostport##*:}"
+    (
+      exec 3<>"/dev/tcp/127.0.0.1/$port" || exit 1
+      printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' "$path" >&3
+      IFS= read -r status <&3 || exit 1
+      case "$status" in *" 200 "*|*" 3"*) exit 0 ;; *) exit 1 ;; esac
+    ) 2>/dev/null
   fi
 }
 
 wait_healthy() {
-  local gateway_port console_port client_test_port nginx_port
+  local gateway_port console_port client_test_port nginx_port sample_port
   gateway_port="$(read_env GATEWAY_PORT)"; gateway_port="${gateway_port:-8280}"
   console_port="$(read_env CONSOLE_PORT)"; console_port="${console_port:-3200}"
   client_test_port="$(read_env CLIENT_TEST_PORT)"; client_test_port="${client_test_port:-3201}"
   nginx_port="$(read_env NGINX_HOST_PORT)"; nginx_port="${nginx_port:-8088}"
+  sample_port="$(read_env SAMPLE_PORT)"; sample_port="${sample_port:-8281}"
 
   log "서비스가 응답할 때까지 기다립니다(최대 4분)."
   local waited=0
   while [ "$waited" -lt 240 ]; do
-    if http_ok "http://localhost:$gateway_port/health" \
+    if http_ok "http://localhost:$gateway_port/ready" \
        && http_ok "http://localhost:$console_port/login" \
        && http_ok "http://localhost:$client_test_port/" \
+       && http_ok "http://localhost:$sample_port/health" \
        && http_ok "http://localhost:$nginx_port/health"; then
-      log "게이트웨이·콘솔·클라이언트 테스트·nginx 모두 응답합니다."
+      log "게이트웨이·콘솔·클라이언트 테스트·샘플·nginx 모두 응답합니다."
       return 0
     fi
     sleep 3
@@ -315,19 +365,19 @@ print_result() {
 ================================================================
 SUNSET GATEWAY가 실행 중입니다.
 
-  관리 콘솔      http://localhost:$console_port
+  관리 콘솔         http://localhost:$console_port
   클라이언트 테스트 http://localhost:$client_test_port
-  nginx 경유     http://localhost:$nginx_port
-  게이트웨이     http://localhost:$gateway_port/health
-  샘플 서비스    http://localhost:$sample_port/health
+  nginx 경유        http://localhost:$nginx_port
+  게이트웨이        http://localhost:$gateway_port/health
+  샘플 서비스       http://localhost:$sample_port/health
 
-  관리자 아이디  $admin_user
-  관리자 비밀번호 $admin_pass
+  관리자 아이디     $admin_user
+  관리자 비밀번호   $admin_pass
   (첫 로그인 후 비밀번호 변경이 강제됩니다. 이 값은 .env에도 있습니다.)
 
   데모 흐름: 클라이언트 테스트에서 전체 시나리오 원클릭 실행
-             -> 콘솔 로그·모니터링에서 호출 기록 확인
-  종료:      ${COMPOSE[*]} -f $COMPOSE_FILE down
+             -> 콘솔 요청 로그·모니터링에서 호출 기록 확인
+  종료:      ${COMPOSE[*]} -f $COMPOSE_FILE --env-file $ENV_FILE down
   데이터까지 삭제: ./full-setup.sh --reset
 ================================================================
 EOF

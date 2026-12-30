@@ -3,9 +3,11 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -53,17 +55,18 @@ func loadConfig() Config {
 		port = 8280
 	}
 	cfg := Config{
-		Port:             port,
-		Host:             firstNonEmpty(envOr("HOST"), "0.0.0.0"),
-		DatabaseURL:      envOr("DATABASE_URL"),
-		RedisURL:         envOr("REDIS_URL"),
-		JWTSecret:        firstNonEmpty(envOr("JWT_SECRET"), "sunset-gateway-dev-secret-change-me"),
-		JWTExpiresIn:     firstNonEmpty(envOr("JWT_EXPIRES_IN"), "8h"),
-		JWTIssuer:        firstNonEmpty(envOr("JWT_ISSUER"), "sunset-gateway"),
-		JWTAudience:      firstNonEmpty(envOr("JWT_AUDIENCE"), "sunset-gateway-console"),
-		AdminUsername:    firstNonEmpty(envOr("ADMIN_USERNAME"), "admin"),
-		AdminPassword:    envOr("ADMIN_PASSWORD"),
-		SeedDemo:         !strings.EqualFold(firstNonEmpty(envOr("SEED_DEMO"), "true"), "false"),
+		Port:          port,
+		Host:          firstNonEmpty(envOr("HOST"), "0.0.0.0"),
+		DatabaseURL:   envOr("DATABASE_URL"),
+		RedisURL:      envOr("REDIS_URL"),
+		JWTSecret:     firstNonEmpty(envOr("JWT_SECRET"), "sunset-gateway-dev-secret-change-me"),
+		JWTExpiresIn:  firstNonEmpty(envOr("JWT_EXPIRES_IN"), "8h"),
+		JWTIssuer:     firstNonEmpty(envOr("JWT_ISSUER"), "sunset-gateway"),
+		JWTAudience:   firstNonEmpty(envOr("JWT_AUDIENCE"), "sunset-gateway-console"),
+		AdminUsername: firstNonEmpty(envOr("ADMIN_USERNAME"), "admin"),
+		AdminPassword: envOr("ADMIN_PASSWORD"),
+		// 알려진 고정 데모 키가 운영에 남지 않도록 명시적으로 켤 때만 시드합니다.
+		SeedDemo:         strings.EqualFold(envOr("SEED_DEMO"), "true"),
 		SampleServiceURL: firstNonEmpty(envOr("SAMPLE_SERVICE_URL"), "http://localhost:8281"),
 		AIBaseURL:        envOr("AI_BASE_URL"),
 		AIAPIKey:         envOr("AI_API_KEY"),
@@ -118,3 +121,25 @@ const demoAPIKey = "sg_demo_local_only_change_me"
 
 // 로컬 데모 전용 암호화 키(32바이트 ASCII의 base64).
 const demoEncryptionKeyB64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+// validateRuntimeConfig는 운영 기동 전 비밀값 강도를 검사합니다.
+// 개발용 기본값·예시 플레이스홀더로 기동하면 누구나 관리자 토큰을 위조할 수 있어
+// 시작 자체를 거부합니다.
+func validateRuntimeConfig(cfg Config) error {
+	secret := cfg.JWTSecret
+	lower := strings.ToLower(secret)
+	if len(secret) < 32 || strings.Contains(lower, "change-me") ||
+		strings.Contains(lower, "dev-secret") || strings.Contains(lower, "example") {
+		return errors.New("JWT_SECRET은 32자 이상의 무작위 값이어야 합니다(개발용 기본값·예시값 사용 금지)")
+	}
+	if cfg.Port < 1 || cfg.Port > 65535 {
+		return errors.New("포트가 올바르지 않습니다")
+	}
+	if cfg.BodyLimitBytes < 1024 || cfg.BodyLimitBytes > 1024*1024*1024 {
+		return errors.New("BODY_LIMIT_BYTES 범위가 올바르지 않습니다")
+	}
+	if expiry := parseJWTExpiresIn(cfg.JWTExpiresIn); expiry <= 0 || expiry > 30*24*time.Hour {
+		return errors.New("JWT_EXPIRES_IN은 30일 이내여야 합니다")
+	}
+	return nil
+}

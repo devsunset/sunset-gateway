@@ -167,7 +167,7 @@ func (t *Tracer) Flush(ctx context.Context) error {
 		t.metrics.Inc("trace_spans_dropped", nil, int64(len(spans)))
 		return err
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024*1024))
 	resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		t.metrics.Inc("trace_spans_dropped", nil, int64(len(spans)))

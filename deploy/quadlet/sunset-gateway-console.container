@@ -7,7 +7,6 @@ Wants=sunset-gateway-gateway.service
 ContainerName=sunset-gateway-console
 Image=localhost/sunset-gateway/console:latest
 Network=sunset-gateway.network
-EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
 Environment=CONSOLE_PORT=3000
 Environment=PORT=3000
 Environment=GATEWAY_INTERNAL_URL=http://sunset-gateway-gateway:8080

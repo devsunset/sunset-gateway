@@ -54,7 +54,7 @@ TLS를 대신하지 않습니다.
 
 v2 프레임은 `[0x02][nonce 12바이트][ciphertext + tag 16바이트]`로
 고정 오버헤드가 29바이트뿐입니다. 헤더는 `x-sunset-encrypted: v2`이고,
-AAD로 라우트·메서드·경로를 바인딩합니다. v1(`x-sunset-encrypted: aes-256-gcm`,
+AAD로 라우트 슬러그와 클라이언트 앱 ID를 바인딩합니다. v1(`x-sunset-encrypted: aes-256-gcm`,
 `{iv, tag, data}` base64 JSON)은 호환을 위해 유지하지만 deprecated입니다.
 
 | 본문 | v1 크기 | v2 크기 | v1 인코딩 | v1 디코딩 | v2 인코딩 | v2 디코딩 |
@@ -126,7 +126,8 @@ Node `crypto` 동기 경로가 빨랐습니다.
 ## 실스택 처리량·지연 (통합 후 실측, 2026-12-30)
 
 환경: Intel Xeon Platinum 8321HC 공유 CPU 1.5코어 한 대에서
-게이트웨이·샘플 서비스·부하 도구를 함께 실행(메모리 폴백, Node 24).
+게이트웨이(당시 Node 코어)·샘플 서비스·부하 도구를 함께 실행(메모리 폴백, Node 24).
+Go 코어 교체 후 수치는 아래 Node vs Go 비교를 참고하십시오.
 라우트 `encryptionMode: optional`, 속도 제한은 측정용으로 상향.
 공유 CPU라 절대 수치는 운영 환경보다 낮고 재실행 시 흔들립니다.
 방식 간 상대 비교와 오류 0건 확인이 목적입니다.
