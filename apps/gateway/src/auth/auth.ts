@@ -19,6 +19,7 @@ declare module 'fastify' {
   interface FastifyRequest {
     authUser?: AuthUser;
     requestId?: string;
+    bodyStreamError?: Error;
   }
 }
 
@@ -29,7 +30,12 @@ export function signToken(ctx: AppContext, user: UserDoc): string {
   return jwt.sign(
     { sub: user.id, username: user.username },
     ctx.config.jwtSecret,
-    { expiresIn: ctx.config.jwtExpiresIn as jwt.SignOptions['expiresIn'] },
+    {
+      expiresIn: ctx.config.jwtExpiresIn as jwt.SignOptions['expiresIn'],
+      issuer: ctx.config.jwtIssuer,
+      audience: ctx.config.jwtAudience,
+      algorithm: 'HS256',
+    },
   );
 }
 
@@ -81,7 +87,11 @@ export function requirePermission(ctx: AppContext, permission?: PermissionCode) 
     if (!token) throw unauthorized();
     let payload: jwt.JwtPayload;
     try {
-      payload = jwt.verify(token, ctx.config.jwtSecret) as jwt.JwtPayload;
+      payload = jwt.verify(token, ctx.config.jwtSecret, {
+        issuer: ctx.config.jwtIssuer,
+        audience: ctx.config.jwtAudience,
+        algorithms: ['HS256'],
+      }) as jwt.JwtPayload;
     } catch {
       throw unauthorized('토큰이 만료되었거나 올바르지 않습니다.', 'TOKEN_INVALID');
     }

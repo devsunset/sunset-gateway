@@ -23,6 +23,25 @@ SUNSET CMS(3000/3001)와 겹치지 않습니다. 호스트 포트는 `.env`의
 `CONSOLE_PORT`, `GATEWAY_PORT`, `SAMPLE_PORT`, `NGINX_HOST_PORT`,
 `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`로 바꿀 수 있습니다.
 
+## 주요 환경 변수
+
+전체 목록과 기본값은 [.env.example](../.env.example)과
+[contracts.md](contracts.md)를 참고하십시오. 운영에서 특히 챙길 값입니다.
+
+| 변수 | 설명 |
+| --- | --- |
+| `JWT_SECRET` | 32자 이상 무작위 값. 잃으면 저장된 암호화 키를 복호화할 수 없습니다 |
+| `SEED_DEMO` | 운영에서는 `false` |
+| `CORS_ORIGINS` | 허용 오리진 쉼표 구분. 비우면 CORS 헤더 없음 |
+| `TRUST_PROXY` | nginx/Ingress 뒤에서만 `true`. 직접 노출 시 `false` |
+| `BODY_LIMIT_BYTES` | 요청 본문 상한. nginx·Ingress 한계와 맞추십시오 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP 트레이싱 수집 주소. 비우면 끔 |
+| `DATABASE_URL` / `REDIS_URL` | 운영에서는 PostgreSQL·Redis를 반드시 연결 |
+
+compose, Kubernetes ConfigMap, Helm values(`config.*`),
+Quadlet 환경 파일 예제에 같은 변수가 들어 있습니다.
+한 곳에서 값을 바꾸면 다른 배포 방식에도 반영하십시오.
+
 ## Podman compose (권장, 로컬·단일 서버)
 
 ### 원클릭 셋업
@@ -181,13 +200,24 @@ compose의 nginx는 콘솔(`/`), 관리자 API(`/api/`), 게이트웨이 호출(
 헬스(`/health`)를 나눠 프록시하고 보안 헤더, 업로드 용량(100MB),
 타임아웃을 설정합니다. 설정은 `deploy/nginx/nginx.conf`입니다.
 
+- gzip 압축을 켜되, 이미 압축·암호화된 응답은 다시 압축하지 않습니다.
+- WebSocket 업그레이드 헤더를 콘솔과 게이트웨이 양쪽에 전달합니다.
+- SSE와 게이트웨이 호출은 프록시 버퍼링을 꺼서
+  스트리밍이 지연 없이 흘러갑니다.
+- Kubernetes ConfigMap과 Helm 차트 안의 nginx 설정도 같은 내용입니다.
+  한 곳을 고치면 세 곳을 모두 맞추십시오.
+- Ingress에는 WebSocket/SSE를 위한 읽기 타임아웃과
+  버퍼링 끔 어노테이션이 들어 있습니다.
+
 TLS를 켜려면 그 파일 하단의 주석 가이드를 따라 인증서를 읽기 전용으로
 마운트하고 443 서버 블록을 활성화하십시오. 인증서와 개인키는
 저장소에 넣지 마십시오. Kubernetes에서는 Ingress의 TLS 설정을 씁니다.
 
-업로드 한계는 세 곳이 함께 결정합니다. 가장 작은 값이 실제 한계입니다.
+본문·업로드 한계는 여러 곳이 함께 결정합니다.
+가장 작은 값이 실제 한계입니다.
 
 - 콘솔 설정 `upload.maxBytes`
+- 환경 변수 `BODY_LIMIT_BYTES`
 - nginx `client_max_body_size`
 - Ingress `proxy-body-size` 어노테이션(Kubernetes)
 
@@ -202,22 +232,86 @@ bash scripts/smoke-test.sh   # 로그인 -> 라우트/클라이언트 생성 -> 
 ```
 
 스모크 테스트는 임시 라우트와 클라이언트를 만들고 끝나면 지웁니다.
+평문 호출, 세션 발급, v2 암호화 호출(응답 암호화 포함),
+인증 없는 호출 거부, 로그 기록을 확인합니다.
 CI도 compose 실스택을 띄워 같은 스크립트를 실행합니다.
+
+성능·부하 실측은 아래 스크립트를 씁니다.
+수치와 방법은 [performance.md](performance.md)를 참고하십시오.
+
+```bash
+node scripts/bench.mjs        # 암호화 봉투·알고리즘·키 캐시 벤치마크
+BENCH_API_KEY=<API 키> BENCH_ENCRYPTION_KEY=<base64 32바이트> \
+  node scripts/load-test.mjs --url http://localhost:8280 --slug sample
+```
 
 ### 백업
 
-PostgreSQL 데이터가 핵심입니다. compose 기준:
+백업은 세 가지를 따로 챙겨야 합니다.
+
+1. **데이터베이스**: 라우트, 클라이언트, 사용자, 로그가 들어 있습니다.
+2. **비밀값**: `.env` 또는 Kubernetes Secret.
+   `JWT_SECRET`을 잃으면 저장된 암호화 키를 복호화할 수 없습니다.
+3. **설정 백업 파일**: 관리자 API/콘솔에서 내보내는 운영 설정 JSON.
+   환경 이전과 설정 복원에 쓰지만 키 평문은 없습니다.
+
+PostgreSQL 백업은 compose 기준 다음과 같습니다.
 
 ```bash
 podman exec sunset-gateway-postgres \
   pg_dump -U sunset sunset_gateway > backup-$(date +%F).sql
 ```
 
-복원은 빈 데이터베이스에 `psql`로 넣습니다. Redis는 속도 제한·세션
-캐시라 백업이 필수는 아니지만, 볼륨 스냅샷을 떠 두면 세션이 유지됩니다.
+Kubernetes에서는 PostgreSQL 파드에서 같은 `pg_dump`를 실행하거나
+관리형 데이터베이스의 스냅샷 기능을 쓰십시오.
+Redis는 속도 제한·세션·GET 캐시라 백업이 필수는 아니지만,
+볼륨 스냅샷을 떠 두면 세션이 유지됩니다.
 샘플 서비스 업로드 볼륨은 데모 데이터이니 백업 대상이 아닙니다.
-`.env`(또는 Kubernetes Secret)의 비밀값은 별도로 안전하게 보관하십시오.
-`JWT_SECRET`을 잃으면 저장된 암호화 키를 복호화할 수 없습니다.
+
+설정 백업은 콘솔 설정 화면 또는 API로 내보냅니다.
+
+```bash
+curl http://localhost:8280/api/admin/export \
+  -H "Authorization: Bearer <관리자 토큰>" \
+  -o sunset-gateway-backup-$(date +%F).json
+```
+
+### 복원
+
+복원 순서는 다음과 같습니다.
+
+1. 비밀값(`.env` 또는 Secret)을 먼저 복원합니다.
+   특히 `JWT_SECRET`이 백업 당시와 같아야
+   저장된 암호화 키를 복호화할 수 있습니다.
+2. 데이터베이스를 복원합니다.
+   빈 데이터베이스에 `psql`로 덤프를 넣고 스택을 기동합니다.
+
+   ```bash
+   podman exec -i sunset-gateway-postgres \
+     psql -U sunset sunset_gateway < backup-2026-12-30.sql
+   ```
+
+3. 설정만 이전하는 경우(새 환경 등)에는 설정 백업 파일을 복원합니다.
+
+   ```bash
+   curl -X POST http://localhost:8280/api/admin/import \
+     -H "Authorization: Bearer <관리자 토큰>" \
+     -H 'Content-Type: application/json' \
+     --data-binary @sunset-gateway-backup.json
+   ```
+
+   설정 백업에는 API 키·암호화 키 평문이 없으므로,
+   복원 후 클라이언트 키를 다시 발급해 배포하십시오.
+4. 헬스 체크와 스모크 테스트로 확인합니다.
+
+   ```bash
+   curl http://localhost:8280/health
+   curl http://localhost:8280/ready
+   bash scripts/smoke-test.sh
+   ```
+
+복원 전에는 현재 상태를 먼저 백업해 두십시오.
+복원은 되돌리기 어려우니, 운영 환경에서는 점검 시간을 잡고 수행하십시오.
 
 ### 업그레이드
 
@@ -227,18 +321,32 @@ git pull
 ```
 
 스키마는 애플리케이션이 기동 시 맞춥니다. 업그레이드 전에는
-위 백업을 먼저 뜨는 것을 권장합니다. 문제가 생기면 이전 커밋으로
-돌아가 같은 명령을 실행하십시오.
+위 백업(데이터베이스 + 비밀값 + 설정 백업)을 먼저 뜨는 것을 권장합니다.
+새 환경 변수가 추가된 버전은 `.env.example`과 이 문서의 환경 변수 표를
+확인하고 `.env`에 값을 채우십시오. 비워 두면 기본값으로 동작합니다.
+업그레이드 후에는 헬스 체크와 스모크 테스트로 확인하십시오.
+문제가 생기면 이전 커밋으로 돌아가 같은 명령을 실행하십시오.
+Kubernetes/Helm은 이미지 태그를 올려 `helm upgrade`로 진행하고,
+문제가 생기면 `helm rollback`으로 되돌립니다(위 Helm 절 참고).
+데이터베이스 스키마가 바뀐 버전은 롤백 전에 백업 복원 필요 여부를
+릴리스 노트에서 확인하십시오.
 
 ### 로그와 모니터링
 
 - 컨테이너 로그: `podman compose -f deploy/podman/compose.yaml logs -f`
 - 호출 로그와 집계: 콘솔의 로그·모니터링 메뉴, 관리자 API `/api/logs`
+- 로그 내보내기: `GET /api/logs/export?format=json|csv`
 - 감사 로그: 누가 설정을 바꿨는지 콘솔과 `/api/audit-logs`에서 확인
+- 트레이싱: `OTEL_EXPORTER_OTLP_ENDPOINT`를 설정하면
+  OTLP 수집기로 트레이스를 내보냅니다.
+  스팬에는 라우트·메서드·상태·업스트림·캐시 적중 여부가 들어가고
+  키·토큰·본문은 들어가지 않습니다.
 
 ### 규모 확장
 
 게이트웨이와 콘솔은 무상태라 복제본을 늘릴 수 있습니다(Kubernetes HPA 포함).
-속도 제한과 세션은 Redis를 공유하므로 복제본 간에 일관됩니다.
+속도 제한, 세션, GET 캐시는 Redis를 공유하므로 복제본 간에 일관됩니다.
+라우트에 업스트림을 여러 개 등록하면 가중 로드밸런싱으로 나눠 보냅니다.
 PostgreSQL과 Redis를 외부 관리형 서비스로 분리하면 단일 서버 한계를 넘을 수 있습니다.
-실제 동시 접속 한계는 부하 테스트로 측정해 정하십시오. 측정 없이 수치를 약속하지 않습니다.
+실제 동시 접속 한계는 `scripts/load-test.mjs`로 측정해 정하십시오.
+측정 없이 수치를 약속하지 않습니다([performance.md](performance.md) 참고).

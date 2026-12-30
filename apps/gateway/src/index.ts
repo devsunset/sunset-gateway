@@ -2,9 +2,23 @@ import { buildApp } from './app.js';
 
 async function main(): Promise<void> {
   const { app, ctx } = await buildApp();
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    app.log.info({ signal }, '종료 신호 수신');
-    await app.close();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    app.log.info({ signal, inFlight: ctx.inFlight }, '종료 신호 수신: 진행 중 요청 완료 대기');
+    // 새 연결을 받지 않고 진행 중 요청이 끝나면 종료합니다.
+    // 30초를 넘기면 남은 연결을 강제 종료합니다(무한 대기 방지).
+    const forceTimer = setTimeout(() => {
+      app.log.warn({ inFlight: ctx.inFlight }, '종료 대기 시간 초과: 연결 강제 종료');
+      app.server.closeAllConnections?.();
+    }, 30000);
+    forceTimer.unref?.();
+    try {
+      await app.close();
+    } finally {
+      clearTimeout(forceTimer);
+    }
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

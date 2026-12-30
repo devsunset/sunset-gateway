@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { type AppContext, writeAudit } from '../context.js';
 import { badRequest } from '../errors.js';
 import { circuitStateLabel } from '../proxy/proxy.js';
-import type { ClientDoc, RouteDoc } from '../types.js';
+import {
+  normalizeEncryptionMode, routeUpstreams, type ClientDoc, type RouteDoc,
+} from '../types.js';
 
 export function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body ?? {});
@@ -36,10 +38,24 @@ export async function audit(
   });
 }
 
+/**
+ * 라우트 응답 정규화: encryptionMode와 requireEncryption을 둘 다 포함하고,
+ * upstreams·cacheTtlSeconds·compressResponse 기본값을 채워 반환합니다.
+ */
 export function publicRoute(ctx: AppContext, route: RouteDoc) {
-  return { ...route, circuitState: circuitStateLabel(ctx, route.slug) };
+  const encryptionMode = normalizeEncryptionMode(route);
+  return {
+    ...route,
+    encryptionMode,
+    requireEncryption: encryptionMode === 'required',
+    upstreams: routeUpstreams(route),
+    cacheTtlSeconds: route.cacheTtlSeconds ?? 0,
+    compressResponse: route.compressResponse ?? true,
+    circuitState: circuitStateLabel(ctx, route.slug),
+  };
 }
 
+/** 클라이언트 응답: 키 평문·해시는 절대 포함하지 않고 지문/버전/발급일만 노출합니다. */
 export function publicClient(client: ClientDoc) {
   return {
     id: client.id,
@@ -56,6 +72,10 @@ export function publicClient(client: ClientDoc) {
       lastUsedAt: key.lastUsedAt,
     })),
     hasEncryptionKey: Boolean(client.encryptionKeyEncrypted),
+    encryptionKeyVersion: client.encryptionKeyVersion
+      ?? (client.encryptionKeyEncrypted ? 1 : 0),
+    encryptionKeyFingerprint: client.encryptionKeyFingerprint ?? null,
+    encryptionKeyIssuedAt: client.encryptionKeyIssuedAt ?? null,
     createdAt: client.createdAt,
     updatedAt: client.updatedAt,
   };

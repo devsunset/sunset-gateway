@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { requirePermission } from '../auth/auth.js';
 import { circuitStateLabel } from '../proxy/proxy.js';
-import type { AppContext } from '../context.js';
+import { flushRequestLogs, type AppContext } from '../context.js';
 
 function isLoopback(ip: string): boolean {
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -15,9 +15,13 @@ export function registerHealthRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.get('/ready', async (_request, reply) => {
     const kvAlive = await ctx.kv.ping().catch(() => false);
     const degraded = ctx.status.storeFallback || ctx.status.kvFallback || !kvAlive;
-    return reply.send({
+    // 구성한 의존성(DB/Redis)이 폴백·사망 상태면 준비되지 않은 것으로 503을 반환합니다.
+    // 구성 자체가 없는 개발 모드는 degraded로 알리되 트래픽은 받습니다.
+    const configuredDown = (ctx.status.storeConfigured && ctx.status.storeFallback)
+      || (ctx.status.kvConfigured && (ctx.status.kvFallback || !kvAlive));
+    return reply.status(configuredDown ? 503 : 200).send({
       status: degraded ? 'degraded' : 'ok',
-      ready: true,
+      ready: !configuredDown,
       timestamp: new Date().toISOString(),
       dependencies: {
         database: {
@@ -70,13 +74,20 @@ export function registerHealthRoutes(app: FastifyInstance, ctx: AppContext): voi
     ).length;
     return reply
       .header('content-type', 'text/plain; version=0.0.4; charset=utf-8')
-      .send(ctx.metrics.render({ circuitsOpen, status: ctx.status }));
+      .send(ctx.metrics.render({
+        circuitsOpen,
+        status: ctx.status,
+        logQueueDepth: ctx.logQueue.depth,
+        responseCacheEntries: ctx.responseCache.size,
+        keyCacheEntries: ctx.keyCache.size,
+      }));
   });
 
   app.get(
     '/api/dashboard/summary',
     { preHandler: requirePermission(ctx, 'dashboard:view') },
     async (_request, reply) => {
+      await flushRequestLogs(ctx);
       const [routes, clients, users, logs] = await Promise.all([
         ctx.store.list('routes'),
         ctx.store.list('clients'),
@@ -122,6 +133,10 @@ export function registerHealthRoutes(app: FastifyInstance, ctx: AppContext): voi
           kv: ctx.status.kv,
           kvFallback: ctx.status.kvFallback,
           uptimeSeconds: Math.floor((Date.now() - ctx.metrics.startedAt) / 1000),
+          logQueueDepth: ctx.logQueue.depth,
+          logDropped: ctx.logQueue.dropped,
+          responseCacheEntries: ctx.responseCache.size,
+          keyCacheEntries: ctx.keyCache.size,
         },
       });
     },

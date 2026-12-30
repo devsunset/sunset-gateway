@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { requirePermission } from '../auth/auth.js';
-import type { AppContext } from '../context.js';
-import { notFound } from '../errors.js';
+import { flushRequestLogs, type AppContext } from '../context.js';
+import { badRequest, notFound } from '../errors.js';
 import type { RequestLogDoc } from '../types.js';
 import { paginate, parsePageQuery } from '../util.js';
 
@@ -61,6 +61,7 @@ function breakdown(logs: RequestLogDoc[], key: (log: RequestLogDoc) => string) {
 export function registerLogRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/logs', { preHandler: requirePermission(ctx, 'logs:view') }, async (request, reply) => {
     const query = request.query as Record<string, unknown>;
+    await flushRequestLogs(ctx);
     const logs = filterLogs(await ctx.store.list('requestLogs'), query);
     const page = paginate(
       logs as unknown as Record<string, unknown>[],
@@ -68,6 +69,44 @@ export function registerLogRoutes(app: FastifyInstance, ctx: AppContext): void {
       ['routeSlug', 'clientAppId', 'path', 'requestId', 'clientOs', 'clientApp', 'error'],
     );
     return reply.send(page);
+  });
+
+
+  // 로그 내보내기: format=csv|json, 목록과 같은 필터를 적용합니다.
+  app.get('/api/logs/export', { preHandler: requirePermission(ctx, 'logs:view') }, async (request, reply) => {
+    const query = request.query as Record<string, unknown>;
+    const format = typeof query.format === 'string' ? query.format.toLowerCase() : 'json';
+    if (format !== 'csv' && format !== 'json') {
+      throw badRequest('format은 csv 또는 json이어야 합니다.', 'VALIDATION_ERROR');
+    }
+    await flushRequestLogs(ctx);
+    const logs = filterLogs(await ctx.store.list('requestLogs'), query)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 10000);
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === 'json') {
+      return reply
+        .header('content-type', 'application/json; charset=utf-8')
+        .header('content-disposition', `attachment; filename="sunset-logs-${stamp}.json"`)
+        .send({ exportedAt: new Date().toISOString(), total: logs.length, items: logs });
+    }
+    const columns = [
+      'createdAt', 'requestId', 'routeSlug', 'clientAppId', 'method', 'path',
+      'statusCode', 'durationMs', 'transferType', 'encrypted', 'encryptionVersion',
+      'protocol', 'ip', 'error',
+    ] as const;
+    const escape = (value: unknown): string => {
+      const text = value === null || value === undefined ? '' : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const csv = [
+      columns.join(','),
+      ...logs.map((log) => columns.map((column) => escape(log[column])).join(',')),
+    ].join('\n');
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="sunset-logs-${stamp}.csv"`)
+      .send(csv);
   });
 
   app.get('/api/logs/:id', { preHandler: requirePermission(ctx, 'logs:view') }, async (request, reply) => {
@@ -106,6 +145,7 @@ export function registerLogRoutes(app: FastifyInstance, ctx: AppContext): void {
       const bucketMs = hours <= 48 ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
       const now = Date.now();
       const start = Math.floor((now - hours * 60 * 60 * 1000) / bucketMs) * bucketMs;
+      await flushRequestLogs(ctx);
       const logs = (await ctx.store.list('requestLogs')).filter(
         (log) => new Date(log.createdAt).getTime() >= start,
       );
@@ -140,6 +180,7 @@ export function registerLogRoutes(app: FastifyInstance, ctx: AppContext): void {
       const query = request.query as Record<string, unknown>;
       const hours = Math.min(24 * 30, Math.max(1, Number(query.hours ?? 24) || 24));
       const since = Date.now() - hours * 60 * 60 * 1000;
+      await flushRequestLogs(ctx);
       const logs = (await ctx.store.list('requestLogs')).filter(
         (log) => new Date(log.createdAt).getTime() >= since,
       );
@@ -151,6 +192,7 @@ export function registerLogRoutes(app: FastifyInstance, ctx: AppContext): void {
         byOsVersion: breakdown(logs, (log) => log.clientOsVersion ?? '(알 수 없음)'),
         byTransferType: breakdown(logs, (log) => log.transferType),
         byEncryption: breakdown(logs, (log) => (log.encrypted ? 'encrypted' : 'plain')),
+        byEncryptionVersion: breakdown(logs, (log) => log.encryptionVersion ?? (log.encrypted ? 'v1' : 'none')),
         byStatusCode: breakdown(logs, (log) => String(log.statusCode)),
         byProtocol: breakdown(logs, (log) => log.protocol),
         byRoute: breakdown(logs, (log) => log.routeSlug),

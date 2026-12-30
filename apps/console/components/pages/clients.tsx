@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
+import { Check, Copy, Fingerprint, KeyRound, Lock, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, Trash2, X } from "lucide-react";
 import { del, get, post, put, qs } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { ConfirmModal, EmptyState, ErrorState, LoadingState, Modal, Pagination, SearchInput, Select, Toggle, useDebounced, useToast } from "@/components/ui";
 import type { ClientItem, Page, RouteItem } from "@/lib/types";
 
@@ -11,7 +12,7 @@ interface Form { name: string; appId: string; description: string; enabled: bool
 const emptyForm = (): Form => ({ name: "", appId: "", description: "", enabled: true, allowedRouteSlugs: [], rateLimitPerMinute: 0 });
 
 export default function ClientsPage() {
-  const { can } = useAuth(); const toast = useToast(); const manage = can("clients:manage");
+  const { can, lang } = useAuth(); const toast = useToast(); const manage = can("clients:manage");
   const [items, setItems] = useState<ClientItem[]>([]); const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1); const [q, setQ] = useState(""); const dq = useDebounced(q);
   const [enabledFilter, setEnabledFilter] = useState("");
@@ -20,7 +21,9 @@ export default function ClientsPage() {
   const [editing, setEditing] = useState<ClientItem | null | undefined>(undefined);
   const [form, setForm] = useState<Form>(emptyForm()); const [busy, setBusy] = useState(false); const [formError, setFormError] = useState("");
   const [deleting, setDeleting] = useState<ClientItem | null>(null);
-  const [secret, setSecret] = useState<{ title: string; value: string; note: string } | null>(null);
+  const [secret, setSecret] = useState<{ title: string; value: string; note: string; meta?: string[] } | null>(null);
+  const [rotating, setRotating] = useState<ClientItem | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
   const [detail, setDetail] = useState<ClientItem | null>(null);
   const [deletingKey, setDeletingKey] = useState<{ client: ClientItem; keyId: string; prefix: string } | null>(null);
 
@@ -56,15 +59,27 @@ export default function ClientsPage() {
     } catch (e) { toast(e instanceof Error ? e.message : "발급에 실패했습니다.", "error"); }
   };
   const issueEncryption = async (c: ClientItem) => {
+    setKeyBusy(true);
     try {
       const res = await post<Record<string, unknown>>(`/api/clients/${c.id}/encryption-key`, {});
       const key = String(res.encryptionKey || res.key || res.apiKey || "");
-      if (key) setSecret({ title: `암호화 키 발급 — ${c.name}`, value: key, note: "본문 암호화(AES-256-GCM)에 쓰는 키입니다. 지금 한 번만 표시됩니다. 재발급하면 기존 키로 암호화한 호출은 실패합니다." });
+      const nested = (res.client && typeof res.client === "object" ? res.client : {}) as Record<string, unknown>;
+      const fingerprint = String(res.encryptionKeyFingerprint || nested.encryptionKeyFingerprint || "");
+      const version = res.encryptionKeyVersion ?? nested.encryptionKeyVersion;
+      const issuedAt = String(res.encryptionKeyIssuedAt || nested.encryptionKeyIssuedAt || "");
+      const meta = [
+        fingerprint ? `${t(lang, "keyFingerprint")}: ${fingerprint}` : "",
+        version !== undefined && version !== null ? `${t(lang, "keyVersion")}: v${version}` : "",
+        issuedAt ? `${t(lang, "keyIssuedAt")}: ${fmtDate(issuedAt)}` : "",
+      ].filter(Boolean);
+      setRotating(null);
+      if (key) setSecret({ title: `암호화 키 발급 — ${c.name}`, value: key, meta, note: "본문 암호화(AES-256-GCM)에 쓰는 키입니다. 평문은 지금 한 번만 표시되고 다시 볼 수 없습니다. 복사해 안전한 곳에 보관해 주세요." });
       else toast("암호화 키를 발급했습니다.");
       await load();
     } catch (e) { toast(e instanceof Error ? e.message : "발급에 실패했습니다.", "error"); }
+    finally { setKeyBusy(false); }
   };
-  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast("복사했습니다."); } catch { toast("복사에 실패했습니다. 직접 선택해 복사해 주세요.", "error"); } };
+  const copy = async (v: string) => { try { await navigator.clipboard.writeText(v); toast(t(lang, "copied")); } catch { toast("복사에 실패했습니다. 직접 선택해 복사해 주세요.", "error"); } };
 
   return (
     <div>
@@ -91,13 +106,21 @@ export default function ClientsPage() {
                   <td>{(c.allowedRouteSlugs || []).length === 0 ? <span className="muted small">전체 허용</span> :
                     <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{c.allowedRouteSlugs.map((s) => <span key={s} className="badge accent mono">{s}</span>)}</div>}</td>
                   <td><span className="badge blue"><KeyRound size={12} />{(c.apiKeys || []).length}개</span></td>
-                  <td>{c.hasEncryptionKey ? <span className="badge green"><Lock size={12} />발급됨</span> : <span className="badge">없음</span>}</td>
+                  <td>{c.hasEncryptionKey ? (
+                    <div>
+                      <span className="badge green"><Lock size={12} />{t(lang, "keyIssued")}{c.encryptionKeyVersion != null ? ` · v${c.encryptionKeyVersion}` : ""}</span>
+                      {c.encryptionKeyFingerprint && <div className="small mono muted" style={{ marginTop: 4 }} title={c.encryptionKeyFingerprint}><Fingerprint size={11} style={{ verticalAlign: -1 }} /> {c.encryptionKeyFingerprint.length > 20 ? `${c.encryptionKeyFingerprint.slice(0, 20)}…` : c.encryptionKeyFingerprint}</div>}
+                      {c.encryptionKeyIssuedAt && <div className="small muted">{t(lang, "keyIssuedAt")} {fmtDate(c.encryptionKeyIssuedAt)}</div>}
+                    </div>
+                  ) : <span className="badge">{t(lang, "keyNone")}</span>}</td>
                   <td className="small muted" style={{ whiteSpace: "nowrap" }}>{fmtDate(c.createdAt)}</td>
                   <td><div className="row-actions">
                     <button type="button" className="btn btn-sm" onClick={() => setDetail(c)}><KeyRound size={14} />키 관리</button>
                     {manage && <>
                       <button type="button" className="btn btn-sm" onClick={() => issueKey(c)}><Plus size={14} />API 키 발급</button>
-                      <button type="button" className="btn btn-sm" onClick={() => issueEncryption(c)}><ShieldCheck size={14} />암호화 키</button>
+                      {c.hasEncryptionKey
+                        ? <button type="button" className="btn btn-sm" disabled={keyBusy} onClick={() => setRotating(c)}><RotateCw size={14} />{t(lang, "keyRotate")}</button>
+                        : <button type="button" className="btn btn-sm" disabled={keyBusy} onClick={() => issueEncryption(c)}><ShieldCheck size={14} />{t(lang, "keyIssue")}</button>}
                       <button type="button" className="btn btn-sm" onClick={() => { setForm({ name: c.name, appId: c.appId, description: c.description || "", enabled: c.enabled, allowedRouteSlugs: c.allowedRouteSlugs || [], rateLimitPerMinute: c.rateLimitPerMinute || 0 }); setFormError(""); setEditing(c); }}><Pencil size={14} />수정</button>
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => setDeleting(c)}><Trash2 size={14} />삭제</button>
                     </>}
@@ -150,6 +173,19 @@ export default function ClientsPage() {
                   <td><div className="row-actions">{manage && <button type="button" className="btn btn-sm btn-danger" onClick={() => setDeletingKey({ client: detail, keyId: k.id, prefix: k.prefix })}><Trash2 size={14} />폐기</button>}</div></td></tr>
               ))}</tbody></table></div>
           )}
+          <h3 style={{ margin: "16px 0 8px", fontSize: 13, display: "flex", alignItems: "center", gap: 7 }}><Lock size={14} color="var(--accent)" />암호화 키</h3>
+          {detail.hasEncryptionKey ? (
+            <dl className="kv">
+              <dt>{t(lang, "keyFingerprint")}</dt><dd className="mono">{detail.encryptionKeyFingerprint || "-"}</dd>
+              <dt>{t(lang, "keyVersion")}</dt><dd>{detail.encryptionKeyVersion != null ? `v${detail.encryptionKeyVersion}` : "-"}</dd>
+              <dt>{t(lang, "keyIssuedAt")}</dt><dd>{detail.encryptionKeyIssuedAt ? fmtDate(detail.encryptionKeyIssuedAt) : "-"}</dd>
+            </dl>
+          ) : <p className="muted small" style={{ margin: 0 }}>발급된 암호화 키가 없습니다. 본문 암호화가 필요한 라우트를 쓰려면 키를 발급해 주세요.</p>}
+          {manage && <div style={{ marginTop: 12 }}>
+            {detail.hasEncryptionKey
+              ? <button type="button" className="btn btn-sm" disabled={keyBusy} onClick={() => setRotating(detail)}><RotateCw size={14} />{t(lang, "keyRotate")}</button>
+              : <button type="button" className="btn btn-sm" disabled={keyBusy} onClick={() => issueEncryption(detail)}><ShieldCheck size={14} />{t(lang, "keyIssue")}</button>}
+          </div>}
           <p className="muted small">평문 키는 발급 시 한 번만 표시되고 서버에는 해시만 저장됩니다.</p>
         </Modal>
       )}
@@ -159,9 +195,16 @@ export default function ClientsPage() {
           <button type="button" className="btn btn-primary" onClick={() => setSecret(null)}><Check size={15} />보관했습니다</button>
         }>
           <div className="alert warn">{secret.note}</div>
+          {secret.meta && secret.meta.length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>{secret.meta.map((m) => <span key={m} className="badge mono">{m}</span>)}</div>}
           <div className="secret-box"><span className="mono">{secret.value}</span>
-            <button type="button" className="btn btn-sm" onClick={() => copy(secret.value)}><Copy size={14} />복사</button></div>
+            <button type="button" className="btn btn-sm" onClick={() => copy(secret.value)}><Copy size={14} />{t(lang, "copy")}</button></div>
         </Modal>
+      )}
+      {rotating && (
+        <ConfirmModal title={t(lang, "keyRotateTitle")} danger busy={keyBusy} confirmLabel={t(lang, "keyRotate")}
+          message={`${rotating.name} (${rotating.appId}) — ${t(lang, "keyRotateWarn")}`}
+          onClose={() => setRotating(null)}
+          onConfirm={() => issueEncryption(rotating)} />
       )}
       {deleting && (
         <ConfirmModal title="클라이언트 삭제" danger busy={busy}

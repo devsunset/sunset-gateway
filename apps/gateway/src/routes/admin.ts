@@ -4,12 +4,18 @@ import { z } from 'zod';
 import { hashPassword, publicUser, requirePermission } from '../auth/auth.js';
 import { ALL_PERMISSIONS, PERMISSIONS, isPermissionCode } from '../auth/permissions.js';
 import { analyze, externalAiConfigured } from '../ai/ai.js';
-import type { AppContext } from '../context.js';
+import { flushRequestLogs, invalidateSnapshot, type AppContext } from '../context.js';
 import { badRequest, conflict, forbidden, notFound } from '../errors.js';
 import { SETTING_KEYS } from '../settings.js';
-import type { PermissionCode, RoleDoc, UserDoc } from '../types.js';
-import { newId, nowIso, paginate, parsePageQuery } from '../util.js';
-import { audit, parseBody } from './helpers.js';
+import {
+  normalizeEncryptionMode, type ClientDoc, type PermissionCode, type RoleDoc,
+  type RouteDoc, type UserDoc,
+} from '../types.js';
+import {
+  forbiddenCustomHeader, newId, nowIso, paginate, parsePageQuery,
+  validateUpstreamUrlResolved,
+} from '../util.js';
+import { audit, parseBody, publicClient, publicRoute } from './helpers.js';
 
 const userCreateSchema = z.object({
   username: z.string().min(2).max(100),
@@ -292,6 +298,168 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     return reply.send({ values });
   });
 
+
+  // ---------- 설정 내보내기/가져오기 ----------
+  // 비밀값(API 키 해시·암호화 키·비밀번호)은 내보내지 않으며, 가져오기에서도
+  // 기존 클라이언트의 키는 건드리지 않습니다(메타데이터만 복원).
+  app.get('/api/admin/export', { preHandler: requirePermission(ctx, 'settings:view') }, async (_request, reply) => {
+    const [routes, clients, roles] = await Promise.all([
+      ctx.store.list('routes'),
+      ctx.store.list('clients'),
+      ctx.store.list('roles'),
+    ]);
+    return reply.send({
+      version: 1,
+      exportedAt: nowIso(),
+      settings: await ctx.settings.values(),
+      routes: routes.map((route) => {
+        const { circuitState: _circuitState, ...rest } = publicRoute(ctx, route);
+        return rest;
+      }),
+      roles,
+      clients: clients.map((client) => publicClient(client)),
+    });
+  });
+
+  app.post('/api/admin/import', { preHandler: requirePermission(ctx, 'settings:manage') }, async (request, reply) => {
+    const body = parseBody(z.object({
+      version: z.number().optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+      routes: z.array(z.record(z.string(), z.unknown())).max(1000).optional(),
+      roles: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
+      clients: z.array(z.record(z.string(), z.unknown())).max(1000).optional(),
+    }), request.body);
+    const counts = { settings: 0, routes: 0, roles: 0, clients: 0 };
+
+    if (body.settings) {
+      const patch: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(body.settings)) {
+        if (SETTING_KEYS.includes(key)) patch[key] = value;
+      }
+      if (Object.keys(patch).length > 0) {
+        await ctx.settings.update(patch);
+        counts.settings = Object.keys(patch).length;
+      }
+    }
+
+    if (body.roles) {
+      const existing = await ctx.store.list('roles');
+      for (const raw of body.roles) {
+        const name = String(raw.name ?? '');
+        if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(name)) continue;
+        const permissions = (Array.isArray(raw.permissions) ? raw.permissions : [])
+          .filter((code): code is PermissionCode => typeof code === 'string' && isPermissionCode(code));
+        const found = existing.find((role) => role.name === name);
+        const now = nowIso();
+        const role: RoleDoc = {
+          id: found?.id ?? newId(),
+          name,
+          description: String(raw.description ?? found?.description ?? ''),
+          permissions: name === 'SUPER_ADMIN' ? [...ALL_PERMISSIONS] : permissions,
+          system: found?.system ?? false,
+          createdAt: found?.createdAt ?? now,
+          updatedAt: now,
+        };
+        await ctx.store.put('roles', role);
+        counts.roles += 1;
+      }
+    }
+
+    if (body.routes) {
+      const existing = await ctx.store.list('routes');
+      const allowPrivate = await ctx.settings.boolean('gateway.allowPrivateUpstream');
+      for (const raw of body.routes) {
+        const slug = String(raw.slug ?? '');
+        if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(slug)) continue;
+        const found = existing.find((route) => route.slug === slug);
+        const now = nowIso();
+        const headers = (raw.headers && typeof raw.headers === 'object'
+          ? raw.headers : {}) as Record<string, string>;
+        if (forbiddenCustomHeader(headers)) {
+          throw badRequest(`라우트 ${slug}에 금지된 커스텀 헤더가 있습니다.`, 'HEADER_FORBIDDEN');
+        }
+        const candidate = {
+          ...found,
+          ...raw,
+          id: found?.id ?? newId(),
+          slug,
+          headers,
+          createdAt: found?.createdAt ?? now,
+          updatedAt: now,
+        } as unknown as RouteDoc;
+        if (!candidate.name || !candidate.upstreamUrl) continue;
+        candidate.methods = Array.isArray(candidate.methods) && candidate.methods.length > 0
+          ? candidate.methods : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+        candidate.tags = Array.isArray(candidate.tags) ? candidate.tags : [];
+        candidate.description = candidate.description ?? '';
+        candidate.upstreamPath = candidate.upstreamPath ?? '';
+        candidate.healthPath = candidate.healthPath ?? '/health';
+        candidate.authRequired = candidate.authRequired ?? true;
+        candidate.sessionRequired = candidate.sessionRequired ?? false;
+        candidate.rateLimitPerMinute = candidate.rateLimitPerMinute ?? 600;
+        candidate.timeoutMs = candidate.timeoutMs ?? 10000;
+        candidate.retryCount = candidate.retryCount ?? 0;
+        candidate.stripPrefix = candidate.stripPrefix ?? true;
+        candidate.enabled = candidate.enabled ?? true;
+        candidate.cacheTtlSeconds = candidate.cacheTtlSeconds ?? 0;
+        candidate.compressResponse = candidate.compressResponse ?? true;
+        candidate.lastHealthStatus = found?.lastHealthStatus ?? 'unknown';
+        candidate.lastHealthAt = found?.lastHealthAt ?? null;
+        const mode = normalizeEncryptionMode(candidate);
+        candidate.encryptionMode = mode;
+        candidate.requireEncryption = mode === 'required';
+        try {
+          await validateUpstreamUrlResolved(candidate.upstreamUrl, allowPrivate);
+          for (const upstream of candidate.upstreams ?? []) {
+            await validateUpstreamUrlResolved(upstream.url, allowPrivate);
+          }
+        } catch (error) {
+          throw badRequest(`라우트 ${slug}: ${(error as Error).message}`, 'UPSTREAM_INVALID');
+        }
+        await ctx.store.put('routes', candidate);
+        counts.routes += 1;
+      }
+    }
+
+    if (body.clients) {
+      const existing = await ctx.store.list('clients');
+      for (const raw of body.clients) {
+        const appId = String(raw.appId ?? '');
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(appId)) continue;
+        const found = existing.find((client) => client.appId === appId);
+        const now = nowIso();
+        const client: ClientDoc = {
+          id: found?.id ?? newId(),
+          name: String(raw.name ?? found?.name ?? appId),
+          appId,
+          description: String(raw.description ?? found?.description ?? ''),
+          enabled: typeof raw.enabled === 'boolean' ? raw.enabled : (found?.enabled ?? true),
+          allowedRouteSlugs: Array.isArray(raw.allowedRouteSlugs)
+            ? raw.allowedRouteSlugs.map(String) : (found?.allowedRouteSlugs ?? []),
+          rateLimitPerMinute: typeof raw.rateLimitPerMinute === 'number'
+            ? raw.rateLimitPerMinute : (found?.rateLimitPerMinute ?? 600),
+          // 키는 내보내기 대상이 아니므로 기존 키를 유지하고, 신규는 빈 상태로 만듭니다.
+          apiKeys: found?.apiKeys ?? [],
+          encryptionKeyEncrypted: found?.encryptionKeyEncrypted ?? null,
+          encryptionKeyVersion: found?.encryptionKeyVersion ?? 0,
+          encryptionKeyFingerprint: found?.encryptionKeyFingerprint ?? null,
+          encryptionKeyIssuedAt: found?.encryptionKeyIssuedAt ?? null,
+          createdAt: found?.createdAt ?? now,
+          updatedAt: now,
+        };
+        await ctx.store.put('clients', client);
+        counts.clients += 1;
+      }
+    }
+
+    invalidateSnapshot(ctx);
+    await audit(
+      ctx, request, 'admin.import', 'settings', 'settings',
+      `설정 가져오기: 설정 ${counts.settings}, 라우트 ${counts.routes}, 역할 ${counts.roles}, 클라이언트 ${counts.clients}`,
+    );
+    return reply.send({ ok: true, counts });
+  });
+
   // ---------- AI ----------
   app.get('/api/ai/status', { preHandler: requirePermission(ctx, 'ai:view') }, async (_request, reply) => {
     const suggestions = await ctx.store.list('suggestions');
@@ -311,6 +479,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (!(await ctx.settings.boolean('ai.enabled'))) {
       throw forbidden('AI 분석이 설정에서 비활성화되어 있습니다.', 'AI_DISABLED');
     }
+    await flushRequestLogs(ctx);
     const result = await analyze(ctx);
     await audit(
       ctx, request, 'ai.analyze', 'ai', null,
@@ -369,6 +538,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
           }
           route.updatedAt = nowIso();
           await ctx.store.put('routes', route);
+          invalidateSnapshot(ctx, route.slug);
         }
       }
       suggestion.status = 'approved';

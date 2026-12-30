@@ -158,6 +158,7 @@ describe('SUNSET GATEWAY 코어', () => {
       headers: { authorization: `Bearer ${adminToken}` },
       payload: {
         slug: 'echo', name: '에코', upstreamUrl, authRequired: true,
+        encryptionMode: 'optional',
         rateLimitPerMinute: 100, timeoutMs: 5000,
       },
     });

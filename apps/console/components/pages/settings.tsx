@@ -1,12 +1,12 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { Bot, Check, Moon, Palette, RefreshCw, Save, Settings as SettingsIcon, Sun, Sunset } from "lucide-react";
-import { get, put } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Archive, Bot, Check, Download, FileUp, Moon, Palette, RefreshCw, Save, Settings as SettingsIcon, Sun, Sunset, X } from "lucide-react";
+import { downloadFile, get, post, put } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { t } from "@/lib/i18n";
+import { t, tf } from "@/lib/i18n";
 import { pick } from "@/lib/format";
-import { ErrorState, LoadingState, Toggle, useToast } from "@/components/ui";
-import type { Lang, Skin } from "@/lib/types";
+import { ConfirmModal, ErrorState, LoadingState, Toggle, useToast } from "@/components/ui";
+import type { AdminImportResult, Lang, Skin } from "@/lib/types";
 
 interface SettingDef { key: string; label: string; desc: string; type: "number" | "text" | "boolean"; unit?: string; }
 const DEFS: SettingDef[] = [
@@ -26,6 +26,11 @@ export default function SettingsPage() {
   const [aiStatus, setAiStatus] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importFile, setImportFile] = useState<{ name: string; size: number; data: unknown; summary: string } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -58,6 +63,45 @@ export default function SettingsPage() {
       setValues(next);
     } catch (e) { toast(e instanceof Error ? e.message : "저장에 실패했습니다.", "error"); }
     finally { setBusy(false); }
+  };
+
+  const exportBackup = async () => {
+    setExporting(true);
+    try {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      const name = await downloadFile("/api/admin/export", `sunset-gateway-backup-${stamp}.json`);
+      toast(tf(auth.lang, "exported", { name }));
+    } catch (e) { toast(e instanceof Error ? e.message : "백업 내보내기에 실패했습니다.", "error"); }
+    finally { setExporting(false); }
+  };
+
+  const pickImportFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text) as unknown;
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("백업 파일은 JSON 객체 형식이어야 합니다.");
+      const obj = data as Record<string, unknown>;
+      const parts = Object.entries(obj)
+        .map(([k, v]) => Array.isArray(v) ? `${k} ${v.length}건` : v && typeof v === "object" ? `${k} ${Object.keys(v as object).length}개 항목` : null)
+        .filter(Boolean);
+      setImportFile({ name: file.name, size: file.size, data, summary: parts.length ? parts.join(" · ") : "항목 정보를 읽을 수 없습니다." });
+    } catch (e) {
+      toast(e instanceof Error ? `백업 파일을 읽을 수 없습니다: ${e.message}` : "백업 파일을 읽을 수 없습니다.", "error");
+    }
+  };
+
+  const runImport = async () => {
+    if (!importFile) return;
+    setImporting(true);
+    try {
+      const res = await post<AdminImportResult>("/api/admin/import", importFile.data);
+      const counts = res.imported || res.counts;
+      const detail = counts ? Object.entries(counts).map(([k, v]) => `${k} ${v}건`).join(" · ") : (res.message || "");
+      toast(detail ? `${t(auth.lang, "backupImported")} ${detail}` : t(auth.lang, "backupImported"));
+      setImportFile(null); setConfirmImport(false);
+      await load();
+    } catch (e) { toast(e instanceof Error ? e.message : "백업 가져오기에 실패했습니다.", "error"); }
+    finally { setImporting(false); }
   };
 
   const skins: { v: Skin; icon: React.ReactNode; label: string }[] = [
@@ -103,6 +147,38 @@ export default function SettingsPage() {
         )}
       </div>
 
+      <div className="card card-pad" style={{ marginBottom: 16 }}>
+        <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><Archive size={16} color="var(--accent)" />{t(auth.lang, "backup")}</h3>
+        <p className="muted small" style={{ margin: "0 0 14px" }}>{t(auth.lang, "backupDesc")}</p>
+        {!manage && <div className="alert warn">백업 가져오기는 settings:manage 권한이 필요합니다. 내보내기는 조회 권한으로 가능합니다.</div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn" disabled={exporting} onClick={exportBackup}>
+            <Download size={15} />{exporting ? t(auth.lang, "exporting") : t(auth.lang, "backupExport")}
+          </button>
+          <button type="button" className="btn" disabled={!manage || importing} onClick={() => importRef.current?.click()}>
+            <FileUp size={15} />{t(auth.lang, "backupImport")}
+          </button>
+          <input ref={importRef} type="file" accept="application/json,.json" style={{ display: "none" }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickImportFile(f); e.target.value = ""; }} />
+        </div>
+        {importFile && (
+          <div className="file-drop" style={{ marginTop: 14, textAlign: "left" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <Archive size={15} color="var(--accent)" />
+              <strong className="mono">{importFile.name}</strong>
+              <span className="badge">{(importFile.size / 1024).toFixed(1)} KB</span>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="btn btn-sm" onClick={() => setImportFile(null)}><X size={14} />{t(auth.lang, "cancel")}</button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={importing} onClick={() => setConfirmImport(true)}>
+                <FileUp size={14} />{t(auth.lang, "backupImport")}
+              </button>
+            </div>
+            <div className="small muted" style={{ marginTop: 8 }}>{importFile.summary}</div>
+            <div className="small" style={{ marginTop: 6, color: "var(--yellow)" }}>{t(auth.lang, "backupImportWarn")}</div>
+          </div>
+        )}
+      </div>
+
       <div className="card card-pad">
         <h3 style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}><SettingsIcon size={16} color="var(--accent)" />게이트웨이 설정</h3>
         {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={load} /> : (
@@ -130,6 +206,14 @@ export default function SettingsPage() {
           </>
         )}
       </div>
+
+      {confirmImport && importFile && (
+        <ConfirmModal title={t(auth.lang, "backupImportTitle")} danger busy={importing}
+          confirmLabel={t(auth.lang, "backupImport")}
+          message={`${importFile.name} (${importFile.summary}) — ${t(auth.lang, "backupImportWarn")}`}
+          onClose={() => setConfirmImport(false)}
+          onConfirm={runImport} />
+      )}
     </div>
   );
 }

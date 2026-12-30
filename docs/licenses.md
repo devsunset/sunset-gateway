@@ -20,6 +20,7 @@ SUNSET GATEWAY 자체는 Apache License 2.0입니다([LICENSE](../LICENSE)).
 | React | 콘솔 UI | MIT |
 | Chart.js | 모니터링 차트 | MIT |
 | lucide-react | 아이콘 | ISC |
+| OpenTelemetry (OTLP 트레이싱, 사용 시) | 트레이스 수집·전송 | Apache-2.0 |
 | lightningcss | CSS 처리(전이 의존성) | MPL-2.0 |
 | caniuse-lite | 브라우저 데이터(전이 의존성) | CC-BY-4.0 |
 | sharp / libvips 바이너리 | Next.js 이미지 최적화(선택적 전이 의존성) | Apache-2.0 및 LGPL-3.0-or-later |
@@ -33,6 +34,10 @@ sharp의 플랫폼별 선택적 바이너리(`@img/sharp-*`, LGPL)는 수정 없
 다른 LGPL 패키지는 검사에서 실패합니다.
 
 Kotlin SDK의 의존성은 SDK 빌드 파일이 기준이며, 같은 허용 원칙을 적용합니다.
+
+벤치마크·부하 도구(`scripts/bench.mjs`, `scripts/load-test.mjs`)와
+암호화 v2 프레이밍은 Node.js 표준 라이브러리(`node:crypto`, `node:zlib`)만
+쓰므로 새 의존성이 없습니다.
 
 ## 인프라 이미지
 

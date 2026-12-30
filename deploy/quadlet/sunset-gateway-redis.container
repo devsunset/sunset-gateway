@@ -14,8 +14,12 @@ HealthCmd=redis-cli ping
 HealthInterval=10s
 HealthRetries=10
 
+NoNewPrivileges=true
+
 [Service]
 Restart=always
+MemoryMax=512M
+CPUQuota=50%
 TimeoutStartSec=300
 
 [Install]

@@ -18,17 +18,24 @@
 
 ```text
 클라이언트 (웹·모바일·SDK)
-        │  HTTPS, API 키, 선택적 세션 토큰·본문 암호화(AES-256-GCM)
+        │  HTTPS(TLS가 기본 보호), API 키, 선택적 세션 토큰
+        │  선택적 본문 암호화 v2 (라우트 encryptionMode, 기본 끔)
         ▼
-nginx (선택, TLS·리버스 프록시)
+nginx (선택, TLS 종료·리버스 프록시·gzip·WebSocket/SSE 중계)
         ▼
-게이트웨이 코어 (Fastify, TypeScript) ── Redis (속도 제한·세션·캐시)
+게이트웨이 코어 (Fastify, TypeScript) ── Redis (속도 제한·세션·GET 캐시)
         │  라우트 매핑, 인증, 속도 제한, 재시도, 서킷 브레이커, 로그
+        │  업스트림 다중 등록·가중 로드밸런싱, 응답 gzip, OTLP 트레이싱
         ▼
 업스트림 서비스들 (샘플 서비스 포함)
 
 관리 콘솔 (Next.js) ── 관리자 API (게이트웨이 코어의 /api) ── PostgreSQL
 ```
+
+기본 보호는 TLS이고, 본문 암호화는 필요한 라우트만 켜는 선택 옵션입니다.
+게이트웨이는 복호화 지점이라 본문 암호화는 종단간 암호화가 아닙니다.
+위협 모델은 [docs/security.md](docs/security.md),
+암호화 비용 실측은 [docs/performance.md](docs/performance.md)를 참고하십시오.
 
 | 구성 | 역할 |
 | --- | --- |
@@ -84,18 +91,23 @@ cd sunset-gateway
 
 ## 주요 기능
 
-- **라우트 관리**: 슬러그 기반 매핑, 메서드 제한, 인증·세션·암호화 요구,
-  속도 제한, 타임아웃, 재시도, 서킷 브레이커, 헬스 체크, 켜기/끄기
+- **라우트 관리**: 슬러그 기반 매핑, 업스트림 다중 등록·가중 로드밸런싱,
+  메서드 제한, 인증·세션 요구, 본문 암호화 모드(끄기 기본/선택/필수),
+  GET 캐시, 속도 제한, 타임아웃, 재시도, 서킷 브레이커, 헬스 체크, 켜기/끄기
 - **클라이언트 관리**: 앱별 API 키 발급·폐기(해시 저장, 발급 시 한 번만 표시),
   허용 라우트 제한, 클라이언트별 속도 제한, 본문 암호화 키
-- **게이트웨이 호출**: 일반·멀티파트 업로드·다운로드 중계, 쿼리·헤더·본문 전달,
-  세션 토큰 발급과 만료 연장, AES-256-GCM 본문 암호화, 429와 `retry-after`
+- **게이트웨이 호출**: 일반·멀티파트 업로드·다운로드·SSE/WebSocket 중계,
+  쿼리·헤더·본문 전달, 세션 토큰 발급과 만료 연장, 응답 gzip,
+  선택적 본문 암호화 v2(바이너리 프레이밍, AAD 바인딩, 응답·필드 암호화,
+  compress-then-encrypt), 429와 `retry-after`.
+  v1 base64 JSON은 호환 유지·deprecated
 - **로그·모니터링**: 모든 호출 기록(라우트, 클라이언트, 상태, 소요 시간,
-  전송 방식, 암호화 여부, 클라이언트 메타), 시간대별 추이와 breakdown 집계
+  전송 방식, 암호화 여부, 클라이언트 메타), 시간대별 추이와 breakdown 집계,
+  로그 내보내기(JSON/CSV), OTLP 트레이싱(선택)
 - **사용자·권한**: 역할 기반 권한(RBAC). 메뉴·화면·API가 같은 권한 코드를 쓰고,
   권한 없는 메뉴는 숨기며 직접 URL 접근도 거부합니다
 - **설정**: 기본 속도 제한, 서킷 브레이커, 로그 보존, 업로드 제한, 세션 TTL 등.
-  변경은 즉시 게이트웨이 동작에 반영됩니다
+  변경은 즉시 게이트웨이 동작에 반영되고, 설정 백업/복원 API를 제공합니다
 - **AI 인사이트**: 로그 분석과 정책 제안. 외부 AI(OpenAI 호환) 키가 있으면 쓰고,
   없으면 규칙 기반 분석만 동작하며 그 상태가 화면에 표시됩니다.
   제안은 관리자가 승인하기 전에는 자동 반영되지 않습니다
@@ -137,6 +149,13 @@ const created = await client.post("sample", "/items", { name: "새 아이템" })
 암호화 본문 형식과 전체 API는 [docs/api.md](docs/api.md)를 참고하십시오.
 샘플 서비스 데모 계정은 `demo` / `demo1234`입니다(로컬 데모 전용).
 
+성능 실측과 부하 도구는 아래와 같습니다.
+
+```bash
+node scripts/bench.mjs        # 암호화 봉투 v1/v2, 알고리즘, 키 캐시 벤치마크
+node scripts/load-test.mjs    # 실스택 부하 (요청/초, p50/p95)
+```
+
 ## 배포 방식
 
 | 방식 | 대상 | 문서 |
@@ -175,7 +194,8 @@ npm run build
 - [docs/deployment.md](docs/deployment.md) — Podman/Kubernetes/Quadlet 배포와 운영
 - [docs/architecture.md](docs/architecture.md) — 아키텍처와 기술 선택
 - [docs/contracts.md](docs/contracts.md) — 모듈 간 계약(개발 기준)
-- [docs/security.md](docs/security.md) — 보안 정책과 운영 수칙
+- [docs/security.md](docs/security.md) — 위협 모델, 보안 정책과 운영 수칙
+- [docs/performance.md](docs/performance.md) — 암호화 비용 실측과 벤치마크
 - [docs/licenses.md](docs/licenses.md) — 사용 오픈소스와 라이선스
 - [docs/code-guide.md](docs/code-guide.md) — 코드 패턴 통일 규칙
 - [CONTRIBUTING.md](CONTRIBUTING.md) — 기여 방법

@@ -169,6 +169,17 @@ ensure_env() {
         log ".env에 $key를 새로 생성했습니다."
       fi
     done
+    # 새 환경 변수는 없을 때만 기본값으로 보충합니다(업그레이드 시 자동 반영).
+    # 키가 이미 있으면(빈 값 포함) 운영자가 정한 값으로 보고 건드리지 않습니다.
+    local pair
+    for pair in "CORS_ORIGINS=" "TRUST_PROXY=false" \
+                "BODY_LIMIT_BYTES=104857600" "OTEL_EXPORTER_OTLP_ENDPOINT="; do
+      key="${pair%%=*}"
+      if ! grep -q "^$key=" "$ENV_FILE"; then
+        echo "$pair" >> "$ENV_FILE"
+        log ".env에 $key 기본값을 추가했습니다."
+      fi
+    done
     return 0
   fi
 
@@ -196,6 +207,10 @@ NGINX_HOST_PORT=8088
 POSTGRES_HOST_PORT=55432
 REDIS_HOST_PORT=56379
 GATEWAY_INTERNAL_URL=http://localhost:8280
+CORS_ORIGINS=
+TRUST_PROXY=false
+BODY_LIMIT_BYTES=104857600
+OTEL_EXPORTER_OTLP_ENDPOINT=
 AI_BASE_URL=
 AI_API_KEY=
 AI_MODEL=

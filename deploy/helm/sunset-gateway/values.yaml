@@ -119,6 +119,15 @@ externalRedisUrl: ""
 config:
   seedDemo: "true"
   adminUsername: admin
+  # CORS 허용 오리진(쉼표 구분). 비우면 CORS 헤더를 붙이지 않습니다.
+  corsOrigins: ""
+  # 게이트웨이는 nginx/Ingress 뒤에만 노출되므로 기본 true입니다.
+  # 게이트웨이 Service를 외부에 직접 노출하면 "false"로 바꾸십시오.
+  trustProxy: "true"
+  # 요청 본문 상한(byte). nginx/Ingress 한계와 맞추십시오.
+  bodyLimitBytes: "104857600"
+  # OTLP 트레이싱 수집 엔드포인트. 비우면 트레이싱이 꺼집니다.
+  otelExporterOtlpEndpoint: ""
   aiBaseUrl: ""
   aiModel: ""
 
@@ -135,8 +144,12 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "100m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # WebSocket/SSE 장기 연결과 버퍼링 끔
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
   host: gateway.example.com
   tls:
     enabled: true

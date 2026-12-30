@@ -16,8 +16,13 @@ HealthCmd=wget -q -O /dev/null http://127.0.0.1:8081/health
 HealthInterval=15s
 HealthRetries=5
 
+DropCapability=ALL
+NoNewPrivileges=true
+
 [Service]
 Restart=always
+MemoryMax=256M
+CPUQuota=50%
 TimeoutStartSec=300
 
 [Install]

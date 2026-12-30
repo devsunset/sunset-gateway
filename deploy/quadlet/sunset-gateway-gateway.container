@@ -11,12 +11,18 @@ EnvironmentFile=%h/.config/sunset-gateway/sunset-gateway.env
 Environment=GATEWAY_PORT=8080
 Environment=SAMPLE_SERVICE_URL=http://sunset-gateway-sample:8081
 PublishPort=8280:8080
-HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/health
+# 레디니스(/ready): DB·Redis 연결까지 확인합니다.
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/ready
 HealthInterval=15s
 HealthRetries=5
 
+DropCapability=ALL
+NoNewPrivileges=true
+
 [Service]
 Restart=always
+MemoryMax=512M
+CPUQuota=100%
 TimeoutStartSec=300
 
 [Install]

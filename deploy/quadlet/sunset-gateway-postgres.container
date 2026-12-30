@@ -16,8 +16,12 @@ HealthCmd=pg_isready -U sunset -d sunset_gateway
 HealthInterval=10s
 HealthRetries=10
 
+NoNewPrivileges=true
+
 [Service]
 Restart=always
+MemoryMax=1G
+CPUQuota=100%
 TimeoutStartSec=300
 
 [Install]

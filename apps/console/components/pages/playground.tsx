@@ -1,26 +1,97 @@
 "use client";
 import { useRef, useState } from "react";
-import { Download, FileUp, FlaskConical, KeyRound, List, Play, Plus, RefreshCw, Send, Trash2 } from "lucide-react";
+import { Download, FileUp, FlaskConical, KeyRound, List, Lock, LockOpen, Play, Plus, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { fmtBytes } from "@/lib/format";
-import { useToast } from "@/components/ui";
+import { useAuth } from "@/lib/auth";
+import { t } from "@/lib/i18n";
+import {
+  decryptField, decryptFieldValue, decryptV2Response, encryptFieldValue, encryptV2,
+  encryptionKeyProblem, isFieldPayload, type PlaygroundEncryption,
+} from "@/lib/crypto";
+import { OptionCards, useToast } from "@/components/ui";
 
-interface Result { label: string; method: string; url: string; status: number; durationMs: number; headers: Record<string, string>; body: string; at: string; }
+interface Result {
+  label: string; method: string; url: string; status: number; durationMs: number;
+  headers: Record<string, string>; body: string; at: string;
+  encNote?: string;
+}
+
+/** 로컬 데모 전용 고정값(시드). 운영 키는 클라이언트 화면에서 발급받아 붙여 넣으세요. */
+const DEMO_APP_ID = "demo-web";
+const DEMO_ENCRYPTION_KEY_B64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
 export default function PlaygroundPage() {
   const toast = useToast();
+  const { lang } = useAuth();
   const [slug, setSlug] = useState("sample");
   const [apiKey, setApiKey] = useState("sg_demo_local_only_change_me");
   const [sessionToken, setSessionToken] = useState("");
   const [itemName, setItemName] = useState("테스트 항목");
   const [itemId, setItemId] = useState("");
+  const [encMode, setEncMode] = useState<PlaygroundEncryption>("off");
+  const [appId, setAppId] = useState(DEMO_APP_ID);
+  const [encKey, setEncKey] = useState(DEMO_ENCRYPTION_KEY_B64);
   const [results, setResults] = useState<Result[]>([]);
   const [busy, setBusy] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const cleanSlug = slug.replace(/^\/|\/$/g, "");
+
+  /** 응답 본문을 읽고, 암호화돼 있으면 복호화해 표시용 텍스트와 메모를 돌려줍니다. */
+  const readResponse = async (res: Response): Promise<{ text: string; note?: string }> => {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const header = (res.headers.get("x-sunset-encrypted") || "").toLowerCase();
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    const looksV2 = header === "v2" || header === "aes-256-gcm-v2" || header === "2"
+      || (buf.length > 29 && buf[0] === 0x02 && contentType.includes("octet-stream"));
+    if (looksV2 && encMode !== "off") {
+      try {
+        const plain = await decryptV2Response(buf, encKey, cleanSlug, appId.trim());
+        return { text: pretty(plain), note: `${t(lang, "pgDecrypted")} · v2 바이너리 ${fmtBytes(buf.length)} → 평문 ${fmtBytes(new TextEncoder().encode(plain).length)}` };
+      } catch {
+        return { text: `(v2 암호문 ${fmtBytes(buf.length)} — 복호화 실패. 암호화 키와 앱 ID가 클라이언트 발급값과 같은지 확인해 주세요.)`, note: "응답 복호화 실패" };
+      }
+    }
+    const text = new TextDecoder().decode(buf);
+    if (encMode === "field") {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const obj = parsed as Record<string, unknown>;
+          const encFields = Object.entries(obj).filter(([, v]) =>
+            v && typeof v === "object" && typeof (v as { $enc?: unknown }).$enc === "string");
+          if (encFields.length > 0) {
+            for (const [k, v] of encFields) {
+              obj[k] = await decryptFieldValue((v as { $enc: string }).$enc, encKey, cleanSlug, appId.trim());
+            }
+            return { text: pretty(JSON.stringify(obj)), note: `${t(lang, "pgDecrypted")} · 필드 ${encFields.length}개` };
+          }
+        }
+      } catch { /* 평문이면 아래에서 그대로 표시 */ }
+    }
+    if (header === "aes-256-gcm") {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (isFieldPayload(parsed)) {
+          const plain = await decryptField(parsed, encKey);
+          return { text: pretty(plain), note: `${t(lang, "pgDecrypted")} · v1 봉투 ${fmtBytes(buf.length)} → 평문 ${fmtBytes(new TextEncoder().encode(plain).length)}` };
+        }
+      } catch { /* 평문 JSON이면 아래에서 그대로 표시 */ }
+    }
+    return { text: pretty(text) };
+  };
+
   const call = async (label: string, method: string, path: string, init: { body?: BodyInit; json?: unknown; download?: boolean } = {}) => {
-    const url = `/gw/${slug.replace(/^\/|\/$/g, "")}${path}`;
+    const url = `/gw/${cleanSlug}${path}`;
+    // 암호화 모드 사전 검사: 키가 잘못됐으면 호출 자체를 막아 원인을 분명히 합니다.
+    if (encMode !== "off" && init.json !== undefined) {
+      const problem = encryptionKeyProblem(encKey);
+      if (problem) { toast(problem, "error"); return { status: 0, text: "" }; }
+      if (encMode === "v2" && !appId.trim()) { toast("v2 암호화에는 앱 ID가 필요합니다(AAD에 포함됩니다).", "error"); return { status: 0, text: "" }; }
+    }
     setBusy(label);
     const started = performance.now();
+    const notes: string[] = [];
     try {
       const headers: Record<string, string> = {
         "x-client-app": "sunset-console-playground", "x-client-app-version": "1.0.0",
@@ -29,11 +100,38 @@ export default function PlaygroundPage() {
       if (apiKey) headers["x-api-key"] = apiKey;
       if (sessionToken) headers["x-session-token"] = sessionToken;
       let body: BodyInit | undefined = init.body;
-      if (init.json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(init.json); }
+      if (init.json !== undefined) {
+        const plain = JSON.stringify(init.json);
+        const plainBytes = new TextEncoder().encode(plain).length;
+        if (encMode === "v2") {
+          const framed = await encryptV2(plain, encKey, cleanSlug, appId.trim());
+          headers["Content-Type"] = "application/vnd.sunset.encrypted";
+          headers["x-sunset-encrypted"] = "v2";
+          headers["x-sunset-encrypt-response"] = "v2";
+          body = framed as BodyInit;
+          notes.push(`${t(lang, "pgEncryptedReq")} · v2 바이너리 평문 ${fmtBytes(plainBytes)} → ${fmtBytes(framed.length)} (오버헤드 ${framed.length - plainBytes}B)`);
+        } else if (encMode === "field") {
+          // 민감한 문자열 필드만 { $enc }로 감싸고 경로는 헤더에 나열합니다.
+          const obj = (init.json && typeof init.json === "object" && !Array.isArray(init.json))
+            ? { ...(init.json as Record<string, unknown>) } : null;
+          if (!obj) { toast("필드 암호화는 JSON 객체 본문에만 쓸 수 있습니다.", "error"); return { status: 0, text: "" }; }
+          const fields = Object.entries(obj).filter(([, v]) => typeof v === "string").map(([k]) => k);
+          for (const k of fields) obj[k] = await encryptFieldValue(obj[k], encKey, cleanSlug, appId.trim());
+          const payload = JSON.stringify(obj);
+          headers["Content-Type"] = "application/json";
+          headers["x-sunset-encrypted-fields"] = fields.join(",");
+          body = payload;
+          const payloadBytes = new TextEncoder().encode(payload).length;
+          notes.push(`${t(lang, "pgEncryptedReq")} · 필드 암호화(${fields.join(", ")}) 평문 ${fmtBytes(plainBytes)} → ${fmtBytes(payloadBytes)} (오버헤드 ${payloadBytes - plainBytes}B)`);
+        } else {
+          headers["Content-Type"] = "application/json";
+          body = plain;
+        }
+      }
       const res = await fetch(url, { method, headers, body, cache: "no-store" });
       const durationMs = Math.round(performance.now() - started);
       const picked: Record<string, string> = {};
-      for (const h of ["x-sunset-request-id", "x-sunset-route", "x-sunset-duration-ms", "retry-after", "content-type"]) {
+      for (const h of ["x-sunset-request-id", "x-sunset-route", "x-sunset-duration-ms", "x-sunset-encrypted", "x-sunset-cache", "retry-after", "content-type"]) {
         const v = res.headers.get(h); if (v) picked[h] = v;
       }
       let text: string;
@@ -45,16 +143,17 @@ export default function PlaygroundPage() {
         a.click(); URL.revokeObjectURL(a.href);
         text = `파일 다운로드 완료 (${fmtBytes(blob.size)})`;
       } else {
-        text = await res.text();
-        try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* 원문 유지 */ }
+        const read = await readResponse(res);
+        text = read.text;
+        if (read.note) notes.push(read.note);
       }
-      setResults((p) => [{ label, method, url, status: res.status, durationMs, headers: picked, body: text.slice(0, 6000), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
+      setResults((p) => [{ label, method, url, status: res.status, durationMs, headers: picked, body: text.slice(0, 6000), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }), encNote: notes.join(" · ") || undefined }, ...p].slice(0, 20));
       if (!res.ok) toast(`${label} 실패 — HTTP ${res.status}. 응답 본문을 확인해 주세요.`, "error");
       return { status: res.status, text };
     } catch (e) {
       const durationMs = Math.round(performance.now() - started);
       const message = e instanceof Error ? e.message : "네트워크 오류";
-      setResults((p) => [{ label, method, url, status: 0, durationMs, headers: {}, body: `연결 실패: ${message}\n게이트웨이와 샘플 서비스가 실행 중인지 확인해 주세요.`, at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
+      setResults((p) => [{ label, method, url, status: 0, durationMs, headers: {}, body: `연결 실패: ${message}\n게이트웨이와 샘플 서비스가 실행 중인지 확인해 주세요.`, at: new Date().toLocaleTimeString("ko-KR", { hour12: false }), encNote: notes.join(" · ") || undefined }, ...p].slice(0, 20));
       toast("게이트웨이에 연결할 수 없습니다.", "error");
       return { status: 0, text: "" };
     } finally { setBusy(""); }
@@ -70,7 +169,7 @@ export default function PlaygroundPage() {
       try { parsed = JSON.parse(text) as Record<string, unknown>; } catch { /* noop */ }
       if (res.ok && parsed.sessionToken) { setSessionToken(String(parsed.sessionToken)); toast("세션 토큰을 발급해 이후 호출에 자동 첨부합니다."); }
       else toast(`세션 발급 실패 — HTTP ${res.status}`, "error");
-      setResults((p) => [{ label: "세션 발급", method: "POST", url: "/gw/_session", status: res.status, durationMs: Math.round(performance.now() - started), headers: {}, body: (() => { try { return JSON.stringify(parsed, null, 2); } catch { return text; } })(), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
+      setResults((p) => [{ label: "세션 발급", method: "POST", url: "/gw/_session", status: res.status, durationMs: Math.round(performance.now() - started), headers: {}, body: pretty(text), at: new Date().toLocaleTimeString("ko-KR", { hour12: false }) }, ...p].slice(0, 20));
     } catch { toast("게이트웨이에 연결할 수 없습니다.", "error"); }
     finally { setBusy(""); }
   };
@@ -92,6 +191,8 @@ export default function PlaygroundPage() {
     { label: "파일 다운로드", icon: <Download size={15} />, run: () => itemId ? call("파일 다운로드", "GET", `/files/${itemId}/download`, { download: true }) : toast("파일 목록에서 확인한 파일 ID를 항목 ID 칸에 입력해 주세요.", "error") },
   ];
 
+  const keyProblem = encMode !== "off" ? encryptionKeyProblem(encKey) : null;
+
   return (
     <div>
       <div className="page-head">
@@ -109,6 +210,30 @@ export default function PlaygroundPage() {
               <input className="input mono" value={itemId} onChange={(e) => setItemId(e.target.value)} placeholder="ID" />
             </div></div>
         </div>
+
+        <div className="field">
+          <label>{t(lang, "pgEncMode")} <span className="hint">기본은 TLS만으로 충분합니다. 본문 암호화는 필요한 라우트에서만 켜세요.</span></label>
+          <OptionCards ariaLabel={t(lang, "pgEncMode")} value={encMode}
+            onChange={(v) => setEncMode(v as PlaygroundEncryption)}
+            options={[
+              { value: "off", label: t(lang, "pgEncOff"), desc: "평문 JSON으로 보냅니다. 전송 구간은 TLS가 보호합니다.", icon: <ShieldCheck size={15} /> },
+              { value: "v2", label: t(lang, "pgEncV2"), desc: "[0x02][nonce][암호문] 바이너리 프레이밍. 오버헤드는 고정 29바이트로 가장 가볍습니다.", icon: <Lock size={15} /> },
+              { value: "field", label: t(lang, "pgEncField"), desc: "민감한 필드만 { $enc }로 감싸고 나머지는 평문 JSON으로 보냅니다.", icon: <LockOpen size={15} /> },
+            ]} />
+        </div>
+        {encMode !== "off" && (
+          <div className="form-grid">
+            <div className="field"><label>{t(lang, "pgAppId")} <span className="hint">v2 AAD에 포함 · 클라이언트 앱 ID와 같아야 합니다</span></label>
+              <input className="input mono" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="demo-web" /></div>
+            <div className="field"><label>{t(lang, "pgEncKey")} <span className="hint">base64 32바이트 · 발급 시 한 번만 표시됩니다</span></label>
+              <input className="input mono" type="password" value={encKey} onChange={(e) => setEncKey(e.target.value)} placeholder="발급받은 암호화 키를 붙여 넣으세요" autoComplete="off" />
+              {keyProblem
+                ? <span className="hint" style={{ color: "var(--red)" }}>{keyProblem}</span>
+                : <span className="hint">항목 등록·수정 같은 JSON 본문 호출이 암호화되고, 암호화된 응답은 자동으로 복호화해 표시합니다. 파일 업로드·다운로드는 암호화 대상이 아닙니다.</span>}
+            </div>
+          </div>
+        )}
+
         <input ref={fileRef} type="file" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ""; }} />
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))", gap: 8 }}>
           {actions.map((a) => (
@@ -129,7 +254,8 @@ export default function PlaygroundPage() {
                   <span className={`badge ${r.status >= 200 && r.status < 300 ? "green" : r.status >= 400 ? "red" : "yellow"}`}>HTTP {r.status || "연결 실패"}</span>
                   <span className="badge">{r.durationMs}ms</span><span className="muted small">{r.at}</span>
                 </div>
-                {Object.keys(r.headers).length > 0 && <div className="small mono muted" style={{ padding: "8px 14px 0" }}>{Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\n")}</div>}
+                {r.encNote && <div className="small" style={{ padding: "8px 14px 0", display: "flex", gap: 6, alignItems: "center", color: "var(--muted)" }}><Lock size={12} color="var(--accent)" />{r.encNote}</div>}
+                {Object.keys(r.headers).length > 0 && <div className="small mono muted" style={{ padding: "8px 14px 0", whiteSpace: "pre-wrap" }}>{Object.entries(r.headers).map(([k, v]) => `${k}: ${v}`).join("\n")}</div>}
                 <pre className="code" style={{ border: "none", borderRadius: 0, background: "transparent" }}>{r.body || "(본문 없음)"}</pre>
               </div>
             ))}
@@ -138,4 +264,8 @@ export default function PlaygroundPage() {
       </div>
     </div>
   );
+}
+
+function pretty(text: string): string {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }

@@ -22,13 +22,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
   app.post('/api/auth/login', async (request, reply) => {
     const body = parseBody(loginSchema, request.body);
 
-    // 로그인 실패 속도 제한: 계정+IP 기준 5분 10회
+    // 로그인 실패 잠금: 계정+IP 기준 5분 안에 5회 실패하면 잠급니다(kv 공유).
     const limitKey = `login-fail:${body.username}:${request.ip}`;
     const failures = Number((await ctx.kv.get(limitKey).catch(() => null)) ?? 0);
-    if (failures >= 10) {
+    if (failures >= 5) {
       reply.header('retry-after', '300');
       return reply.status(429).send({
-        error: { code: 'LOGIN_RATE_LIMITED', message: '로그인 시도가 너무 많습니다. 5분 후 다시 시도하십시오.' },
+        error: { code: 'LOGIN_LOCKED', message: '로그인 실패가 반복되어 계정이 잠겼습니다. 5분 후 다시 시도하십시오.' },
       });
     }
 

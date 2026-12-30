@@ -183,6 +183,10 @@ set "ADMIN_VALUE=!RANDOM_SECRET!"
 >>"%ENV_FILE%" echo POSTGRES_HOST_PORT=55432
 >>"%ENV_FILE%" echo REDIS_HOST_PORT=56379
 >>"%ENV_FILE%" echo GATEWAY_INTERNAL_URL=http://localhost:8280
+>>"%ENV_FILE%" echo CORS_ORIGINS=
+>>"%ENV_FILE%" echo TRUST_PROXY=false
+>>"%ENV_FILE%" echo BODY_LIMIT_BYTES=104857600
+>>"%ENV_FILE%" echo OTEL_EXPORTER_OTLP_ENDPOINT=
 >>"%ENV_FILE%" echo AI_BASE_URL=
 >>"%ENV_FILE%" echo AI_API_KEY=
 >>"%ENV_FILE%" echo AI_MODEL=
@@ -198,6 +202,12 @@ for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
     echo [full-setup] .env에 %%K를 새로 생성했습니다.
   )
 )
+rem 새 환경 변수는 없을 때만 기본값으로 보충합니다(업그레이드 시 자동 반영).
+rem 키가 이미 있으면(빈 값 포함) 운영자가 정한 값으로 보고 건드리지 않습니다.
+findstr /b /c:"CORS_ORIGINS=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo CORS_ORIGINS=
+findstr /b /c:"TRUST_PROXY=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo TRUST_PROXY=false
+findstr /b /c:"BODY_LIMIT_BYTES=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo BODY_LIMIT_BYTES=104857600
+findstr /b /c:"OTEL_EXPORTER_OTLP_ENDPOINT=" "%ENV_FILE%" >nul 2>&1 || >>"%ENV_FILE%" echo OTEL_EXPORTER_OTLP_ENDPOINT=
 exit /b 0
 
 rem ------------------------------------------------------------------ 초기화

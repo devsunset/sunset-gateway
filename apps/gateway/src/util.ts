@@ -150,3 +150,104 @@ export function validateUpstreamUrl(raw: string, allowPrivate: boolean): URL {
   }
   return url;
 }
+
+// --- 커스텀 헤더 금지 목록 ---
+// 라우트 커스텀 헤더로 hop-by-hop/인증/게이트웨이 내부 헤더를 덮어쓰지 못하게 합니다.
+export const FORBIDDEN_CUSTOM_HEADERS = new Set([
+  'host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive',
+  'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'upgrade',
+  'authorization', 'cookie', 'x-api-key', 'x-session-token',
+  'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'x-real-ip',
+]);
+
+export function forbiddenCustomHeader(headers: Record<string, string>): string | null {
+  for (const name of Object.keys(headers)) {
+    const lower = name.toLowerCase();
+    if (FORBIDDEN_CUSTOM_HEADERS.has(lower) || lower.startsWith('x-sunset-')) return lower;
+  }
+  return null;
+}
+
+// --- W3C traceparent ---
+export interface TraceContext {
+  traceId: string;
+  spanId: string;
+  parentSpanId: string | null;
+  sampled: boolean;
+}
+
+const TRACEPARENT_RE = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+
+/** 들어온 traceparent를 검증해 수용하고, 없거나 부적합하면 새 트레이스를 시작합니다. */
+export function resolveTraceContext(headerValue: string | string[] | undefined): TraceContext {
+  const raw = (Array.isArray(headerValue) ? headerValue[0] : headerValue)?.trim().toLowerCase();
+  const match = raw ? TRACEPARENT_RE.exec(raw) : null;
+  if (match && match[2] !== '0'.repeat(32) && match[3] !== '0'.repeat(16)) {
+    return {
+      traceId: match[2],
+      spanId: randomBytes(8).toString('hex'),
+      parentSpanId: match[3],
+      sampled: (parseInt(match[4], 16) & 1) === 1,
+    };
+  }
+  return {
+    traceId: randomBytes(16).toString('hex'),
+    spanId: randomBytes(8).toString('hex'),
+    parentSpanId: null,
+    sampled: true,
+  };
+}
+
+export function formatTraceparent(trace: TraceContext): string {
+  return `00-${trace.traceId}-${trace.spanId}-${trace.sampled ? '01' : '00'}`;
+}
+
+// --- SSRF: DNS 해석 후 사설 IP 검사 ---
+export function isPrivateIp(ip: string): boolean {
+  const host = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === '::1' || host === '::') return true;
+  if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true;
+  const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
+  const v4 = mapped ? mapped[1] : host;
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v4);
+  if (!match) return false;
+  const [a, b] = [Number(match[1]), Number(match[2])];
+  return a === 10 || a === 127 || a === 0
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 169 && b === 254)
+    || (a === 100 && b >= 64 && b <= 127);
+}
+
+const dnsCache = new Map<string, { addresses: string[]; expiresAt: number }>();
+
+/**
+ * 업스트림 URL 검증 + (allowPrivate=false일 때) DNS 해석 결과의 사설 IP 검사.
+ * 주의: 검사 시점과 실제 연결 시점 사이에 DNS가 바뀌는 rebinding(TOCTOU)까지는
+ * 막지 못합니다. 완전 차단은 연결 IP 고정(커스텀 dispatcher)이 필요하며,
+ * 사설 업스트림 차단이 필요한 운영 환경에서는 네트워크 정책과 병행하십시오.
+ */
+export async function validateUpstreamUrlResolved(raw: string, allowPrivate: boolean): Promise<URL> {
+  const url = validateUpstreamUrl(raw, allowPrivate);
+  if (allowPrivate) return url;
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  if (isPrivateIp(hostname)) {
+    throw new Error('사설/루프백 업스트림은 설정에서 차단되어 있습니다.');
+  }
+  if (/^[\d.]+$/.test(hostname) || hostname.includes(':')) return url;
+  const cached = dnsCache.get(hostname);
+  let addresses: string[];
+  if (cached && cached.expiresAt > Date.now()) {
+    addresses = cached.addresses;
+  } else {
+    const { lookup } = await import('node:dns/promises');
+    const results = await lookup(hostname, { all: true }).catch(() => []);
+    addresses = results.map((result) => result.address);
+    if (dnsCache.size > 1000) dnsCache.clear();
+    dnsCache.set(hostname, { addresses, expiresAt: Date.now() + 60000 });
+  }
+  if (addresses.some((address) => isPrivateIp(address))) {
+    throw new Error('사설/루프백으로 해석되는 업스트림은 설정에서 차단되어 있습니다.');
+  }
+  return url;
+}

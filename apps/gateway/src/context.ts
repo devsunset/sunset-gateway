@@ -1,70 +1,18 @@
+// 앱 컨텍스트: 저장소·kv·설정·메트릭·캐시·동기화를 한곳에서 공유합니다.
+import { LogQueue, ResponseCache, SnapshotCache } from './cache.js';
 import type { GatewayConfig } from './config.js';
+import { KeyCache } from './crypto.js';
+import { Metrics, type DependencyStatus } from './metrics.js';
 import type { SettingsService } from './settings.js';
 import type { KvStore } from './store/kv.js';
 import type { Store } from './store/store.js';
-import type { AuditLogDoc } from './types.js';
-import { newId, nowIso } from './util.js';
+import { SharedStateSync, type CircuitState } from './sync.js';
+import { Tracer } from './tracing.js';
+import type { AuditLogDoc, RequestLogDoc } from './types.js';
+import { newId, nowIso, sha256Hex } from './util.js';
 
-export interface DependencyStatus {
-  store: 'postgres' | 'memory';
-  storeConfigured: boolean;
-  storeFallback: boolean;
-  kv: 'redis' | 'memory';
-  kvConfigured: boolean;
-  kvFallback: boolean;
-}
-
-export interface CircuitState {
-  failures: number;
-  openUntil: number;
-  halfOpenInFlight: boolean;
-}
-
-/** Prometheus 텍스트 메트릭 수집기(인메모리 카운터). */
-export class Metrics {
-  private readonly requests = new Map<string, number>();
-  private readonly durations = new Map<string, { sum: number; count: number }>();
-  readonly startedAt = Date.now();
-
-  recordGateway(routeSlug: string, statusCode: number, durationMs: number): void {
-    const key = `${routeSlug}|${statusCode}`;
-    this.requests.set(key, (this.requests.get(key) ?? 0) + 1);
-    const bucket = this.durations.get(routeSlug) ?? { sum: 0, count: 0 };
-    bucket.sum += durationMs;
-    bucket.count += 1;
-    this.durations.set(routeSlug, bucket);
-  }
-
-  render(extra: { circuitsOpen: number; status: DependencyStatus }): string {
-    const lines: string[] = [];
-    lines.push('# HELP sunset_gateway_up 게이트웨이 가동 여부');
-    lines.push('# TYPE sunset_gateway_up gauge');
-    lines.push('sunset_gateway_up 1');
-    lines.push('# HELP sunset_gateway_uptime_seconds 가동 시간(초)');
-    lines.push('# TYPE sunset_gateway_uptime_seconds gauge');
-    lines.push(`sunset_gateway_uptime_seconds ${Math.floor((Date.now() - this.startedAt) / 1000)}`);
-    lines.push('# HELP sunset_gateway_requests_total 게이트웨이 중계 요청 수');
-    lines.push('# TYPE sunset_gateway_requests_total counter');
-    for (const [key, value] of this.requests) {
-      const [route, status] = key.split('|');
-      lines.push(`sunset_gateway_requests_total{route="${route}",status="${status}"} ${value}`);
-    }
-    lines.push('# HELP sunset_gateway_request_duration_ms_sum 라우트별 소요 시간 합(ms)');
-    lines.push('# TYPE sunset_gateway_request_duration_ms_sum counter');
-    for (const [route, bucket] of this.durations) {
-      lines.push(`sunset_gateway_request_duration_ms_sum{route="${route}"} ${bucket.sum}`);
-      lines.push(`sunset_gateway_request_duration_ms_count{route="${route}"} ${bucket.count}`);
-    }
-    lines.push('# HELP sunset_gateway_circuit_breakers_open 열린 서킷 브레이커 수');
-    lines.push('# TYPE sunset_gateway_circuit_breakers_open gauge');
-    lines.push(`sunset_gateway_circuit_breakers_open ${extra.circuitsOpen}`);
-    lines.push('# HELP sunset_gateway_dependency_fallback 의존성 메모리 폴백 여부(1=폴백)');
-    lines.push('# TYPE sunset_gateway_dependency_fallback gauge');
-    lines.push(`sunset_gateway_dependency_fallback{dependency="database"} ${extra.status.storeFallback ? 1 : 0}`);
-    lines.push(`sunset_gateway_dependency_fallback{dependency="redis"} ${extra.status.kvFallback ? 1 : 0}`);
-    return `${lines.join('\n')}\n`;
-  }
-}
+export { Metrics, type DependencyStatus } from './metrics.js';
+export type { CircuitState } from './sync.js';
 
 export interface AppContext {
   config: GatewayConfig;
@@ -73,16 +21,107 @@ export interface AppContext {
   settings: SettingsService;
   status: DependencyStatus;
   metrics: Metrics;
+  /** 서킷 상태(키: slug|upstreamUrl, 업스트림 단위). */
   circuits: Map<string, CircuitState>;
+  /** 업스트림 헬스 상태(키: slug|upstreamUrl). 헬스체크 결과로 갱신됩니다. */
+  upstreamHealth: Map<string, 'up' | 'down'>;
+  /** 가중 라운드로빈 현재 가중치(키: slug|upstreamUrl). */
+  lbCurrentWeights: Map<string, number>;
+  snapshot: SnapshotCache;
+  keyCache: KeyCache;
+  responseCache: ResponseCache;
+  logQueue: LogQueue;
+  sync: SharedStateSync;
+  tracer: Tracer;
+  /** 진행 중 요청 수(우아한 종료 판단용). */
+  inFlight: number;
+  auditChain: { lastHash: string | null; tail: Promise<void> };
 }
 
+export function createContext(parts: {
+  config: GatewayConfig;
+  store: Store;
+  kv: KvStore;
+  settings: SettingsService;
+  status: DependencyStatus;
+}): AppContext {
+  const metrics = new Metrics();
+  const circuits = new Map<string, CircuitState>();
+  const snapshot = new SnapshotCache(parts.store, parts.settings);
+  parts.settings.onInvalidate = () => snapshot.invalidate();
+  return {
+    ...parts,
+    metrics,
+    circuits,
+    upstreamHealth: new Map(),
+    lbCurrentWeights: new Map(),
+    snapshot,
+    keyCache: new KeyCache(),
+    responseCache: new ResponseCache(),
+    logQueue: new LogQueue(parts.store, metrics),
+    sync: new SharedStateSync(parts.kv, metrics, circuits),
+    tracer: new Tracer(parts.config.otlpEndpoint, metrics),
+    inFlight: 0,
+    auditChain: { lastHash: null, tail: Promise.resolve() },
+  };
+}
+
+/** 관리자 쓰기 후 스냅샷 즉시 무효화(라우트 변경 시 응답 캐시도 함께 비웁니다). */
+export function invalidateSnapshot(ctx: AppContext, routeSlug?: string): void {
+  ctx.snapshot.invalidate();
+  if (routeSlug) ctx.responseCache.invalidateRoute(routeSlug);
+}
+
+/** 요청 로그를 큐에 넣습니다. 응답은 저장 완료를 기다리지 않습니다. */
+export function enqueueRequestLog(ctx: AppContext, log: RequestLogDoc): void {
+  ctx.logQueue.enqueue(log);
+}
+
+/** 로그 조회·내보내기 전 큐를 비워 최신 로그가 보이게 합니다. */
+export async function flushRequestLogs(ctx: AppContext): Promise<void> {
+  await ctx.logQueue.flush();
+}
+
+const AUDIT_GENESIS = 'GENESIS';
+
+function auditHash(prevHash: string, doc: Omit<AuditLogDoc, 'prevHash' | 'hash'>): string {
+  return sha256Hex([
+    prevHash, doc.id, doc.createdAt, doc.actor, doc.action,
+    doc.resource, doc.resourceId ?? '', doc.detail, doc.ip ?? '', doc.requestId ?? '',
+  ].join('|'));
+}
+
+/**
+ * 감사 로그 기록(해시 체인). 직전 로그의 hash를 prevHash로 연결해
+ * 중간 로그 삭제·변조를 탐지할 수 있게 합니다. 체인 순서를 지키기 위해 직렬화합니다.
+ * 주의: 다중 인스턴스에서는 인스턴스별 체인이 갈라질 수 있어, 완전한 전역 체인은
+ * 단일 writer 또는 DB 시퀀스가 필요합니다.
+ */
 export async function writeAudit(
   ctx: AppContext,
-  entry: Omit<AuditLogDoc, 'id' | 'createdAt'>,
+  entry: Omit<AuditLogDoc, 'id' | 'createdAt' | 'prevHash' | 'hash'>,
 ): Promise<void> {
-  const doc: AuditLogDoc = { id: newId(), createdAt: nowIso(), ...entry };
-  try {
+  const task = ctx.auditChain.tail.then(async () => {
+    if (ctx.auditChain.lastHash === null) {
+      const existing = await ctx.store.list('auditLogs').catch(() => [] as AuditLogDoc[]);
+      const withHash = existing
+        .filter((doc) => doc.hash)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      ctx.auditChain.lastHash = withHash.length > 0
+        ? (withHash[withHash.length - 1].hash as string)
+        : AUDIT_GENESIS;
+    }
+    const base: Omit<AuditLogDoc, 'prevHash' | 'hash'> = {
+      id: newId(), createdAt: nowIso(), ...entry,
+    };
+    const prevHash = ctx.auditChain.lastHash;
+    const doc: AuditLogDoc = { ...base, prevHash, hash: auditHash(prevHash, base) };
     await ctx.store.put('auditLogs', doc);
+    ctx.auditChain.lastHash = doc.hash as string;
+  });
+  ctx.auditChain.tail = task.catch(() => undefined);
+  try {
+    await task;
   } catch {
     // 감사 로그 저장 실패가 본 작업을 막지 않습니다.
   }

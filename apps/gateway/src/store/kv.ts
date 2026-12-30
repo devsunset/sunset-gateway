@@ -10,6 +10,8 @@ export interface KvStore {
   delete(key: string): Promise<void>;
   /** 고정 윈도우 카운터: 증가 후 현재 값 반환, 첫 증가 시 TTL 설정. */
   increment(key: string, ttlSeconds: number): Promise<number>;
+  /** 배치 반영용 다중 증가(메트릭 공유). 증가 후 현재 값 반환. */
+  incrementBy(key: string, amount: number, ttlSeconds: number): Promise<number>;
   ping(): Promise<boolean>;
 }
 
@@ -44,12 +46,16 @@ export class MemoryKv implements KvStore {
   }
 
   async increment(key: string, ttlSeconds: number): Promise<number> {
+    return this.incrementBy(key, 1, ttlSeconds);
+  }
+
+  async incrementBy(key: string, amount: number, ttlSeconds: number): Promise<number> {
     const entry = this.alive(key);
     if (!entry) {
-      this.data.set(key, { value: '1', expiresAt: Date.now() + ttlSeconds * 1000 });
-      return 1;
+      this.data.set(key, { value: String(amount), expiresAt: Date.now() + ttlSeconds * 1000 });
+      return amount;
     }
-    const next = Number(entry.value) + 1;
+    const next = Number(entry.value) + amount;
     entry.value = String(next);
     return next;
   }
@@ -99,8 +105,12 @@ export class RedisKv implements KvStore {
   }
 
   async increment(key: string, ttlSeconds: number): Promise<number> {
-    const value = await this.redis.incr(key);
-    if (value === 1) await this.redis.expire(key, ttlSeconds);
+    return this.incrementBy(key, 1, ttlSeconds);
+  }
+
+  async incrementBy(key: string, amount: number, ttlSeconds: number): Promise<number> {
+    const value = await this.redis.incrby(key, amount);
+    if (value === amount) await this.redis.expire(key, ttlSeconds);
     return value;
   }
 }

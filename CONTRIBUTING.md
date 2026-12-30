@@ -41,7 +41,17 @@ npm run build
 bash scripts/secret-scan.sh
 bash scripts/check-legacy.sh
 node scripts/check-licenses.mjs
+node --check scripts/bench.mjs
+node --check scripts/load-test.mjs
 bash -n full-setup.sh
+for script in scripts/*.sh; do bash -n "$script"; done
+```
+
+암호화·성능 관련 변경은 벤치마크로 전후를 비교해
+수치를 풀 리퀘스트에 남겨 주십시오.
+
+```bash
+node scripts/bench.mjs --quick
 ```
 
 스택 전체를 띄운 상태에서는 스모크 테스트도 실행할 수 있습니다.

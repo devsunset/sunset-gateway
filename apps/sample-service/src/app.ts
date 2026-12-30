@@ -2,7 +2,8 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { Socket } from 'node:net';
 
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
@@ -223,6 +224,8 @@ export async function buildApp(options: SampleServiceOptions = {}): Promise<Fast
       'GET /files/:id',
       'GET /files/:id/download',
       'DELETE /files/:id',
+      'GET /events (SSE)',
+      'WS /ws/echo',
     ],
   }));
 
@@ -274,6 +277,88 @@ export async function buildApp(options: SampleServiceOptions = {}): Promise<Fast
   });
   app.get('/echo', echoHandler);
   app.post('/echo', echoHandler);
+
+  // SSE 데모: 게이트웨이 스트리밍 중계 확인용. 1초 간격 tick 이벤트를 보냅니다.
+  app.get('/events', async (request, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    let seq = 0;
+    const send = () => {
+      seq += 1;
+      reply.raw.write(`event: tick\ndata: ${JSON.stringify({ seq, timestamp: new Date().toISOString() })}\n\n`);
+    };
+    send();
+    const timer = setInterval(send, 1000);
+    request.raw.on('close', () => clearInterval(timer));
+  });
+
+  // WebSocket 에코 데모: 게이트웨이 upgrade 터널 확인용 최소 구현(텍스트/바이너리 에코, ping→pong).
+  app.server.on('upgrade', (request, socket: Socket) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    if (url.pathname !== '/ws/echo') {
+      socket.destroy();
+      return;
+    }
+    const key = request.headers['sec-websocket-key'];
+    if (!key) {
+      socket.destroy();
+      return;
+    }
+    const accept = createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    let buffer = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (;;) {
+        if (buffer.length < 2) return;
+        const opcode = buffer[0] & 0x0f;
+        const masked = (buffer[1] & 0x80) !== 0;
+        let length = buffer[1] & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buffer.length < offset + 2) return;
+          length = buffer.readUInt16BE(offset);
+          offset += 2;
+        } else if (length === 127) {
+          if (buffer.length < offset + 8) return;
+          length = Number(buffer.readBigUInt64BE(offset));
+          offset += 8;
+        }
+        const maskLength = masked ? 4 : 0;
+        if (buffer.length < offset + maskLength + length) return;
+        const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+        const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
+        if (mask) {
+          for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+        }
+        buffer = buffer.subarray(offset + maskLength + length);
+        if (opcode === 0x8) {
+          socket.end(Buffer.from([0x88, 0x00]));
+          return;
+        }
+        const replyOpcode = opcode === 0x9 ? 0x8a : 0x80 | opcode;
+        const header =
+          payload.length < 126
+            ? Buffer.from([replyOpcode, payload.length])
+            : payload.length < 65536
+              ? Buffer.concat([Buffer.from([replyOpcode, 126]), Buffer.from([(payload.length >> 8) & 0xff, payload.length & 0xff])])
+              : Buffer.concat([Buffer.from([replyOpcode, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(payload.length)); return b; })()]);
+        socket.write(Buffer.concat([header, payload]));
+      }
+    });
+    socket.on('error', () => socket.destroy());
+  });
 
   app.get('/items', async (request, reply) => {
     const parsed = itemListQuerySchema.safeParse(request.query);

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 실스택 스모크 테스트: 헬스 -> 관리자 로그인 -> 라우트/클라이언트 생성 ->
-# API 키 발급 -> 세션 발급 -> 게이트웨이 데모 호출 -> 로그 확인 -> 정리
+# API 키·암호화 키 발급 -> 세션 발급 -> 평문 호출 -> v2 암호화 호출
+# (응답 암호화 포함) -> 인증 없는 호출 거부 -> 로그 확인 -> 정리
+# v2 암호화 호출에는 Node.js가 필요합니다(표준 crypto로 프레임 생성·복호화).
 #
 # 사용법:
 #   ADMIN_PASSWORD=... scripts/smoke-test.sh
@@ -131,9 +133,11 @@ print(json.dumps({
     "description": "scripts/smoke-test.sh가 만들고 지우는 임시 라우트",
     "upstreamUrl": os.environ["SMOKE_UPSTREAM"],
     "upstreamPath": "",
+    "upstreams": [{"url": os.environ["SMOKE_UPSTREAM"], "weight": 1, "enabled": True}],
     "methods": ["GET", "POST"],
     "authRequired": True,
     "sessionRequired": False,
+    "encryptionMode": "optional",
     "requireEncryption": False,
     "rateLimitPerMinute": 600,
     "timeoutMs": 10000,
@@ -198,6 +202,95 @@ echo_response="$(curl -fsS --max-time 15 "$GATEWAY_URL/gw/$slug/echo?smoke=1" \
   -H 'x-client-app: smoke-test' \
   -H 'x-client-os: ci')" || fail "게이트웨이 호출이 실패했습니다."
 step "게이트웨이 호출 성공: $(printf '%s' "$echo_response" | head -c 200)"
+
+# 7-1. v2 본문 암호화 호출 (요청 암호화 + 응답 암호화)
+# 프레임: [0x02][nonce 12][ciphertext+tag], 헤더 x-sunset-encrypted: v2
+# AAD: sunset-gateway/v2|<slug>|<appId> (응답은 sunset-gateway/v2-response|<slug>|<appId>)
+command -v node >/dev/null || fail "v2 암호화 스모크에는 Node.js가 필요합니다."
+enc_response="$(curl -fsS --max-time 10 -X POST "${AUTH[@]}" \
+  "$GATEWAY_URL/api/clients/$CLIENT_ID/encryption-key" -d '{}')" \
+  || fail "암호화 키 발급이 실패했습니다."
+ENCRYPTION_KEY="$(printf '%s' "$enc_response" | json_get encryptionKey)"
+[ -n "$ENCRYPTION_KEY" ] || ENCRYPTION_KEY="$(printf '%s' "$enc_response" | json_get key)"
+[ -n "$ENCRYPTION_KEY" ] || fail "암호화 키 발급 응답에 encryptionKey가 없습니다: $enc_response"
+step "암호화 키 발급 확인"
+v2_result="$(
+  SMOKE_GATEWAY_URL="$GATEWAY_URL" \
+  SMOKE_SLUG="$slug" \
+  SMOKE_API_KEY="$API_KEY" \
+  SMOKE_SESSION_TOKEN="$SESSION_TOKEN" \
+  SMOKE_ENCRYPTION_KEY="$ENCRYPTION_KEY" \
+  SMOKE_APP_ID="smoke-$suffix" \
+  node <<'NODE'
+const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
+
+function decodeKey(value) {
+  const candidates = [
+    Buffer.from(value, "base64"),
+    Buffer.from(value, "base64url"),
+    /^[0-9a-fA-F]{64}$/.test(value) ? Buffer.from(value, "hex") : Buffer.alloc(0),
+  ];
+  const key = candidates.find((candidate) => candidate.length === 32);
+  if (!key) throw new Error("암호화 키가 32바이트(base64/hex)가 아닙니다");
+  return key;
+}
+
+async function main() {
+  const base = process.env.SMOKE_GATEWAY_URL;
+  const slug = process.env.SMOKE_SLUG;
+  const key = decodeKey(process.env.SMOKE_ENCRYPTION_KEY);
+  const method = "POST";
+  const path = "/echo";
+  const appId = process.env.SMOKE_APP_ID;
+  const payload = JSON.stringify({ smoke: "v2", message: "sunset-smoke" });
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(`sunset-gateway/v2|${slug}|${appId}`, "utf8"));
+  const data = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
+  const frame = Buffer.concat([Buffer.from([0x02]), nonce, data, cipher.getAuthTag()]);
+
+  const response = await fetch(`${base}/gw/${slug}${path}`, {
+    method,
+    headers: {
+      "content-type": "application/vnd.sunset.encrypted",
+      "x-api-key": process.env.SMOKE_API_KEY,
+      "x-session-token": process.env.SMOKE_SESSION_TOKEN,
+      "x-client-app": "smoke-test",
+      "x-client-os": "ci",
+      "x-sunset-encrypted": "v2",
+      "x-sunset-encrypt-response": "v2",
+    },
+    body: frame,
+  });
+  const body = Buffer.from(await response.arrayBuffer());
+  if (!response.ok) {
+    throw new Error(`v2 호출 실패 HTTP ${response.status}: ${body.toString("utf8").slice(0, 200)}`);
+  }
+  if (response.headers.get("x-sunset-encrypted") !== "v2") {
+    throw new Error("응답에 x-sunset-encrypted: v2 헤더가 없습니다");
+  }
+  if (body.length < 29 || body[0] !== 0x02) {
+    throw new Error("응답 본문이 v2 프레임이 아닙니다");
+  }
+  const decipher = createDecipheriv("aes-256-gcm", key, body.subarray(1, 13));
+  decipher.setAAD(
+    Buffer.from(`sunset-gateway/v2-response|${slug}|${appId}`, "utf8"),
+  );
+  decipher.setAuthTag(body.subarray(body.length - 16));
+  const plain = Buffer.concat([
+    decipher.update(body.subarray(13, body.length - 16)),
+    decipher.final(),
+  ]).toString("utf8");
+  console.log(plain.slice(0, 200));
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});
+NODE
+)" || fail "v2 암호화 호출이 실패했습니다."
+step "v2 암호화 호출 성공 (응답 복호화 확인): $v2_result"
 
 # 8. 인증 없는 호출은 거부돼야 합니다.
 status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$GATEWAY_URL/gw/$slug/echo")"

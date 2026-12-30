@@ -1,8 +1,18 @@
-import { createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { SunsetGatewayClient, SunsetGatewayError, decryptBody, encryptBody } from '../src/index.js';
+import {
+  SunsetGatewayClient,
+  SunsetGatewayError,
+  base64UrlToBytes,
+  decryptBody,
+  decryptBodyV2ToString,
+  encryptBody,
+  encryptBodyV2,
+  encryptFields,
+} from '../src/index.js';
 
 interface CapturedCall {
   url: string;
@@ -116,12 +126,13 @@ describe('본문 암호화 AES-256-GCM', () => {
     });
   });
 
-  it('encrypt 옵션 요청은 계약 형식 본문과 x-sunset-encrypted 헤더를 보낸다', async () => {
+  it('encrypt 옵션 요청은 v2 바이너리 프레임과 헤더를 보낸다', async () => {
     const key = randomBytes(32);
     const { calls, fetchMock } = mockFetch(() => jsonResponse({ token: 't' }));
     const client = new SunsetGatewayClient({
       baseUrl: 'http://gw.local',
       apiKey: 'k',
+      app: 'my-app',
       encryptionKey: key.toString('base64'),
       fetch: fetchMock,
     });
@@ -129,13 +140,25 @@ describe('본문 암호화 AES-256-GCM', () => {
     await client.post('sample', '/auth/login', { username: 'demo', password: 'demo1234' }, { encrypt: true });
 
     const headers = headersOf(calls[0]);
-    expect(headers['x-sunset-encrypted']).toBe('aes-256-gcm');
-    const payload = JSON.parse(String(calls[0].init.body)) as { iv: string; tag: string; data: string };
-    expect(Object.keys(payload).sort()).toEqual(['data', 'iv', 'tag']);
-    expect(JSON.parse(await decryptBody(payload, new Uint8Array(key)))).toEqual({
-      username: 'demo',
-      password: 'demo1234',
-    });
+    expect(headers['x-sunset-encrypted']).toBe('v2');
+    expect(headers['content-type']).toBe('application/vnd.sunset.encrypted');
+    expect(headers['x-sunset-encrypt-response']).toBe('v2');
+    expect(headers['x-sunset-content-encoding']).toBeUndefined();
+    const frame = calls[0].init.body as Uint8Array;
+    expect(frame).toBeInstanceOf(Uint8Array);
+    expect(frame[0]).toBe(0x02);
+    // 평문 JSON + 29바이트(버전 1 + nonce 12 + 태그 16)만 더합니다.
+    const plainJson = JSON.stringify({ username: 'demo', password: 'demo1234' });
+    expect(frame.length).toBe(Buffer.byteLength(plainJson) + 29);
+    // node crypto로 AAD까지 검증하며 복호화하면 원문이 나옵니다.
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(frame.subarray(1, 13)));
+    decipher.setAAD(Buffer.from('sunset-gateway/v2|sample|my-app'));
+    decipher.setAuthTag(Buffer.from(frame.subarray(frame.length - 16)));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(frame.subarray(13, frame.length - 16))),
+      decipher.final(),
+    ]).toString('utf8');
+    expect(JSON.parse(plain)).toEqual({ username: 'demo', password: 'demo1234' });
   });
 
   it('키 없이 암호화를 요청하면 오류를 던진다', async () => {
@@ -212,5 +235,319 @@ describe('오류 처리', () => {
     const error = (await client.get('sample', '/items').catch((caught: unknown) => caught)) as SunsetGatewayError;
     expect(error.status).toBe(502);
     expect(error.code).toBe('HTTP_ERROR');
+  });
+});
+
+describe('v2 바이너리 프레이밍', () => {
+  const context = { routeSlug: 'sample', clientAppId: 'my-app' };
+
+  it('왕복: encryptBodyV2 → decryptBodyV2ToString', async () => {
+    const key = randomBytes(32);
+    const { frame, compressed } = await encryptBodyV2({ hello: '세계' }, new Uint8Array(key), context);
+    expect(compressed).toBe(false);
+    expect(frame[0]).toBe(0x02);
+    expect(JSON.parse(await decryptBodyV2ToString(frame, new Uint8Array(key), context))).toEqual({ hello: '세계' });
+  });
+
+  it('AAD 불일치(라우트/앱/요청·응답 구분)는 거부한다', async () => {
+    const key = new Uint8Array(randomBytes(32));
+    const { frame } = await encryptBodyV2({ a: 1 }, key, context);
+    await expect(decryptBodyV2ToString(frame, key, { routeSlug: 'other', clientAppId: 'my-app' })).rejects.toThrow();
+    await expect(decryptBodyV2ToString(frame, key, { routeSlug: 'sample', clientAppId: 'other-app' })).rejects.toThrow();
+    await expect(decryptBodyV2ToString(frame, key, context, { response: true })).rejects.toThrow();
+    const tampered = new Uint8Array(frame);
+    tampered[tampered.length - 1] ^= 0xff;
+    await expect(decryptBodyV2ToString(tampered, key, context)).rejects.toThrow();
+    await expect(decryptBodyV2ToString(new Uint8Array([0x01, 1, 2, 3]), key, context)).rejects.toThrow();
+  });
+
+  it('appId 옵션이 app보다 우선해 AAD에 들어간다', async () => {
+    const key = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'display-name',
+      appId: 'client-app-1',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    await client.post('sample', '/items', { name: 'x' }, { encrypt: true });
+    const frame = calls[0].init.body as Uint8Array;
+    const plain = await decryptBodyV2ToString(frame, new Uint8Array(key), {
+      routeSlug: 'sample',
+      clientAppId: 'client-app-1',
+    });
+    expect(JSON.parse(plain)).toEqual({ name: 'x' });
+  });
+
+  it('encryptResponse를 끄면 응답 암호화 요청 헤더를 보내지 않는다', async () => {
+    const key = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      encryptResponse: false,
+      fetch: fetchMock,
+    });
+    await client.post('sample', '/items', { name: 'x' }, { encrypt: true });
+    expect(headersOf(calls[0])['x-sunset-encrypt-response']).toBeUndefined();
+    await client.post('sample', '/items', { name: 'x' }, { encrypt: true, encryptResponse: true });
+    expect(headersOf(calls[1])['x-sunset-encrypt-response']).toBe('v2');
+  });
+});
+
+describe('응답 복호화', () => {
+  function encryptedResponse(key: Buffer, body: unknown, routeSlug = 'sample', clientAppId = 'my-app'): Response {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(Buffer.from(`sunset-gateway/v2-response|${routeSlug}|${clientAppId}`));
+    const sealed = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final(), cipher.getAuthTag()]);
+    const frame = Buffer.concat([Buffer.from([0x02]), nonce, sealed]);
+    return new Response(new Uint8Array(frame), {
+      status: 200,
+      headers: { 'x-sunset-encrypted': 'v2', 'content-type': 'application/vnd.sunset.encrypted' },
+    });
+  }
+
+  it('v2 응답을 같은 키로 복호화해 JSON으로 반환한다', async () => {
+    const key = randomBytes(32);
+    const { fetchMock } = mockFetch(() => encryptedResponse(key, { token: 'secret-token', user: { id: 7 } }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    const result = await client.post<{ token: string }>(
+      'sample',
+      '/auth/login',
+      { username: 'demo' },
+      { encrypt: true },
+    );
+    expect(result.token).toBe('secret-token');
+  });
+
+  it('AAD가 다른 응답은 DECRYPTION_FAILED로 던진다', async () => {
+    const key = randomBytes(32);
+    const { fetchMock } = mockFetch(() => encryptedResponse(key, { ok: true }, 'other-route'));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    const error = (await client
+      .post('sample', '/items', { name: 'x' }, { encrypt: true })
+      .catch((caught: unknown) => caught)) as SunsetGatewayError;
+    expect(error).toBeInstanceOf(SunsetGatewayError);
+    expect(error.code).toBe('DECRYPTION_FAILED');
+  });
+});
+
+describe('키 캐시와 교체', () => {
+  it('importKey는 클라이언트당 한 번만 하고 setEncryptionKey로 교체한다', async () => {
+    const keyA = randomBytes(32);
+    const keyB = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: keyA.toString('base64'),
+      fetch: fetchMock,
+    });
+    const importSpy = vi.spyOn(crypto.subtle, 'importKey');
+    try {
+      await client.post('sample', '/items', { n: 1 }, { encrypt: true });
+      await client.post('sample', '/items', { n: 2 }, { encrypt: true });
+      await client.post('sample', '/items', { n: 3 }, { encrypt: true });
+      expect(importSpy).toHaveBeenCalledTimes(1);
+
+      client.setEncryptionKey(keyB.toString('base64'));
+      await client.post('sample', '/items', { n: 4 }, { encrypt: true });
+      expect(importSpy).toHaveBeenCalledTimes(2);
+      const frame = calls[3].init.body as Uint8Array;
+      const plain = await decryptBodyV2ToString(frame, new Uint8Array(keyB), {
+        routeSlug: 'sample',
+        clientAppId: 'my-app',
+      });
+      expect(JSON.parse(plain)).toEqual({ n: 4 });
+      await expect(
+        decryptBodyV2ToString(frame, new Uint8Array(keyA), { routeSlug: 'sample', clientAppId: 'my-app' }),
+      ).rejects.toThrow();
+    } finally {
+      importSpy.mockRestore();
+    }
+  });
+});
+
+describe('필드 암호화', () => {
+  it('지정 필드만 $enc로 바꾸고 헤더를 보낸다. 원본은 그대로다', async () => {
+    const key = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    const body = { username: 'demo', password: 'demo1234', profile: { ssn: '123-45', name: '홍길동' } };
+    await client.post('sample', '/auth/login', body, { encryptFields: ['password', 'profile.ssn', 'missing'] });
+
+    expect(headersOf(calls[0])['x-sunset-encrypted-fields']).toBe('password,profile.ssn');
+    expect(headersOf(calls[0])['x-sunset-encrypted']).toBeUndefined();
+    const sent = JSON.parse(String(calls[0].init.body)) as {
+      username: string;
+      password: { $enc: string };
+      profile: { ssn: { $enc: string }; name: string };
+    };
+    expect(sent.username).toBe('demo');
+    expect(sent.profile.name).toBe('홍길동');
+    const context = { routeSlug: 'sample', clientAppId: 'my-app' };
+    expect(
+      JSON.parse(await decryptBodyV2ToString(base64UrlToBytes(sent.password.$enc), new Uint8Array(key), context)),
+    ).toBe('demo1234');
+    expect(
+      JSON.parse(await decryptBodyV2ToString(base64UrlToBytes(sent.profile.ssn.$enc), new Uint8Array(key), context)),
+    ).toBe('123-45');
+    expect(body.password).toBe('demo1234');
+  });
+
+  it('독립 헬퍼 encryptFields도 같은 형식을 만든다', async () => {
+    const key = new Uint8Array(randomBytes(32));
+    const result = await encryptFields({ a: 1, b: { c: '비밀' } }, ['b.c'], key, {
+      routeSlug: 'sample',
+      clientAppId: 'my-app',
+    });
+    expect(result.encryptedFields).toEqual(['b.c']);
+    expect(result.headers).toEqual({ 'x-sunset-encrypted-fields': 'b.c' });
+    expect(result.body.a).toBe(1);
+  });
+
+  it('encrypt와 encryptFields를 함께 쓰면 오류를 던진다', async () => {
+    const { fetchMock } = mockFetch(() => jsonResponse({}));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      encryptionKey: randomBytes(32).toString('base64'),
+      fetch: fetchMock,
+    });
+    await expect(
+      client.post('sample', '/items', { password: 'x' }, { encrypt: true, encryptFields: ['password'] }),
+    ).rejects.toThrow('함께 쓸 수 없습니다');
+  });
+});
+
+describe('압축', () => {
+  it('auto: 1KB 이상 본문은 gzip 후 암호화하고 헤더를 붙인다', async () => {
+    const key = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    const bigBody = { text: '가나다라마바사 '.repeat(300) };
+    await client.post('sample', '/items', bigBody, { encrypt: true });
+    expect(headersOf(calls[0])['x-sunset-content-encoding']).toBe('gzip');
+    const frame = calls[0].init.body as Uint8Array;
+    expect(frame.length).toBeLessThan(Buffer.byteLength(JSON.stringify(bigBody)));
+    const plain = await decryptBodyV2ToString(
+      frame,
+      new Uint8Array(key),
+      { routeSlug: 'sample', clientAppId: 'my-app' },
+      { compressed: true },
+    );
+    expect(JSON.parse(plain)).toEqual(bigBody);
+    // gzip 해제 없이 복호화하면 gzip 바이트가 나옵니다(헤더가 필요한 이유).
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(frame.subarray(1, 13)));
+    decipher.setAAD(Buffer.from('sunset-gateway/v2|sample|my-app'));
+    decipher.setAuthTag(Buffer.from(frame.subarray(frame.length - 16)));
+    const gzipped = Buffer.concat([
+      decipher.update(Buffer.from(frame.subarray(13, frame.length - 16))),
+      decipher.final(),
+    ]);
+    expect(JSON.parse(gunzipSync(gzipped).toString('utf8'))).toEqual(bigBody);
+  });
+
+  it('auto: 작은 본문은 압축하지 않고, compress:false면 큰 본문도 압축하지 않는다', async () => {
+    const key = randomBytes(32);
+    const { calls, fetchMock } = mockFetch(() => jsonResponse({ ok: true }));
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      app: 'my-app',
+      encryptionKey: key.toString('base64'),
+      fetch: fetchMock,
+    });
+    await client.post('sample', '/items', { name: 'x' }, { encrypt: true });
+    expect(headersOf(calls[0])['x-sunset-content-encoding']).toBeUndefined();
+    await client.post('sample', '/items', { text: 'a'.repeat(5000) }, { encrypt: true, compress: false });
+    expect(headersOf(calls[1])['x-sunset-content-encoding']).toBeUndefined();
+    await client.post('sample', '/items', { text: 'a'.repeat(200) }, { encrypt: true, compress: true });
+    expect(headersOf(calls[2])['x-sunset-content-encoding']).toBe('gzip');
+  });
+});
+
+describe('세션 만료 재발급 재시도', () => {
+  it('SESSION_INVALID면 한 번 재발급해 재시도한다', async () => {
+    let itemCalls = 0;
+    const { calls, fetchMock } = mockFetch((call) => {
+      if (call.url.endsWith('/gw/_session')) {
+        return jsonResponse({ sessionToken: 'session-new', expiresAt: '2026-12-31T00:00:00.000Z' });
+      }
+      itemCalls += 1;
+      if (itemCalls === 1) {
+        return jsonResponse({ error: { code: 'SESSION_INVALID', message: '세션이 만료되었습니다.' } }, 401);
+      }
+      return jsonResponse({ ok: true });
+    });
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      sessionToken: 'session-old',
+      fetch: fetchMock,
+    });
+    const result = await client.get<{ ok: boolean }>('sample', '/items');
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(3);
+    expect(headersOf(calls[0])['x-session-token']).toBe('session-old');
+    expect(headersOf(calls[2])['x-session-token']).toBe('session-new');
+    expect(client.currentSessionToken).toBe('session-new');
+  });
+
+  it('세션 오류가 계속되면 한 번만 재시도하고 오류를 던진다', async () => {
+    const { calls, fetchMock } = mockFetch((call) =>
+      call.url.endsWith('/gw/_session')
+        ? jsonResponse({ sessionToken: 'session-new', expiresAt: '2026-12-31T00:00:00.000Z' })
+        : jsonResponse({ error: { code: 'SESSION_INVALID', message: '세션이 만료되었습니다.' } }, 401),
+    );
+    const client = new SunsetGatewayClient({
+      baseUrl: 'http://gw.local',
+      apiKey: 'k',
+      sessionToken: 'session-old',
+      fetch: fetchMock,
+    });
+    const error = (await client.get('sample', '/items').catch((caught: unknown) => caught)) as SunsetGatewayError;
+    expect(error.code).toBe('SESSION_INVALID');
+    expect(calls).toHaveLength(3);
+  });
+
+  it('API 키 오류(401)에는 재발급 재시도를 하지 않는다', async () => {
+    const { calls, fetchMock } = mockFetch(() =>
+      jsonResponse({ error: { code: 'API_KEY_INVALID', message: 'API 키가 올바르지 않습니다.' } }, 401),
+    );
+    const client = new SunsetGatewayClient({ baseUrl: 'http://gw.local', apiKey: 'bad', fetch: fetchMock });
+    const error = (await client.get('sample', '/items').catch((caught: unknown) => caught)) as SunsetGatewayError;
+    expect(error.code).toBe('API_KEY_INVALID');
+    expect(calls).toHaveLength(1);
   });
 });

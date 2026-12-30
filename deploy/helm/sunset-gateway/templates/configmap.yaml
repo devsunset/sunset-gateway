@@ -15,6 +15,10 @@ data:
   GATEWAY_INTERNAL_URL: http://{{ include "sunset-gateway.fullname" . }}-gateway:{{ .Values.gateway.port }}
   REDIS_URL: {{ .Values.externalRedisUrl | default (printf "redis://%s-redis:6379" (include "sunset-gateway.fullname" .)) | quote }}
   UPLOAD_DIR: /data/uploads
+  CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
+  TRUST_PROXY: {{ .Values.config.trustProxy | quote }}
+  BODY_LIMIT_BYTES: {{ .Values.config.bodyLimitBytes | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
   AI_BASE_URL: {{ .Values.config.aiBaseUrl | quote }}
   AI_MODEL: {{ .Values.config.aiModel | quote }}
   nginx.conf: |
@@ -36,6 +40,20 @@ data:
         fastcgi_temp_path /tmp/fastcgi_temp;
         uwsgi_temp_path /tmp/uwsgi_temp;
         scgi_temp_path /tmp/scgi_temp;
+        # 응답 gzip. 암호화 본문(application/octet-stream)과
+        # SSE(text/event-stream)는 압축하지 않습니다.
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 5;
+        gzip_types text/plain text/css application/json application/javascript
+                   text/xml application/xml image/svg+xml;
+        gzip_min_length 1024;
+        # WebSocket 업그레이드: Upgrade 헤더가 있을 때만 Connection: upgrade
+        map $http_upgrade $connection_upgrade {
+            default upgrade;
+            ''      close;
+        }
         upstream sunset_console { server {{ include "sunset-gateway.fullname" . }}-console:{{ .Values.console.port }}; keepalive 32; }
         upstream sunset_gateway { server {{ include "sunset-gateway.fullname" . }}-gateway:{{ .Values.gateway.port }}; keepalive 32; }
         server {
@@ -44,10 +62,21 @@ data:
             add_header X-Content-Type-Options "nosniff" always;
             add_header X-Frame-Options "SAMEORIGIN" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
             location /health {
                 proxy_pass http://sunset_gateway/health;
                 proxy_http_version 1.1;
                 proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                access_log off;
+            }
+            location /ready {
+                proxy_pass http://sunset_gateway/ready;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
                 proxy_set_header X-Forwarded-Proto $scheme;
                 access_log off;
@@ -56,29 +85,43 @@ data:
                 proxy_pass http://sunset_gateway;
                 proxy_http_version 1.1;
                 proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
                 proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection $connection_upgrade;
                 proxy_connect_timeout 5s;
+                proxy_send_timeout 60s;
                 proxy_read_timeout 60s;
             }
             location /gw/ {
                 proxy_pass http://sunset_gateway;
                 proxy_http_version 1.1;
                 proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
                 proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection $connection_upgrade;
+                # 업로드·다운로드·SSE 중계: 버퍼링을 끕니다.
                 proxy_request_buffering off;
                 proxy_buffering off;
+                proxy_cache off;
                 proxy_connect_timeout 5s;
-                proxy_read_timeout 300s;
+                proxy_send_timeout 3600s;
+                proxy_read_timeout 3600s;
             }
             location / {
                 proxy_pass http://sunset_console;
                 proxy_http_version 1.1;
                 proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
                 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
                 proxy_set_header X-Forwarded-Proto $scheme;
+                proxy_set_header Upgrade $http_upgrade;
+                proxy_set_header Connection $connection_upgrade;
                 proxy_connect_timeout 5s;
+                proxy_send_timeout 60s;
                 proxy_read_timeout 60s;
             }
         }

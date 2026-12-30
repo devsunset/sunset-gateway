@@ -3,6 +3,7 @@ import { SYSTEM_ROLES } from './auth/permissions.js';
 import { DEMO_API_KEY, DEMO_ENCRYPTION_KEY_B64 } from './config.js';
 import type { AppContext } from './context.js';
 import { SETTING_DEFAULTS } from './settings.js';
+import { keyFingerprint } from './crypto.js';
 import { encryptAtRest, newId, nowIso, sha256Hex } from './util.js';
 
 /** 멱등 시드: 기본 역할·설정, 최초 관리자(환경 변수), 데모 라우트·클라이언트. */
@@ -61,6 +62,10 @@ export async function seed(ctx: AppContext): Promise<void> {
         authRequired: true,
         sessionRequired: false,
         requireEncryption: false,
+        // 데모는 암호화 흐름 확인용이라 optional로 둡니다(신규 라우트 기본값은 off).
+        encryptionMode: 'optional',
+        cacheTtlSeconds: 0,
+        compressResponse: true,
         rateLimitPerMinute: 600,
         timeoutMs: 10000,
         retryCount: 1,
@@ -94,6 +99,9 @@ export async function seed(ctx: AppContext): Promise<void> {
           lastUsedAt: null,
         }],
         encryptionKeyEncrypted: encryptAtRest(DEMO_ENCRYPTION_KEY_B64, ctx.config.jwtSecret),
+        encryptionKeyVersion: 1,
+        encryptionKeyFingerprint: keyFingerprint(Buffer.from(DEMO_ENCRYPTION_KEY_B64, 'base64')),
+        encryptionKeyIssuedAt: now,
         createdAt: now,
         updatedAt: now,
       });

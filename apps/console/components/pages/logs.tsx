@@ -1,12 +1,23 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Eye, Lock, RefreshCw, ScrollText, ShieldCheck, X } from "lucide-react";
-import { get, qs } from "@/lib/api";
+import { Download, Eye, FileJson, Lock, RefreshCw, ScrollText, ShieldCheck, X, Zap } from "lucide-react";
+import { downloadFile, get, qs } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { t, tf } from "@/lib/i18n";
 import { fmtDate, fmtMs, pick } from "@/lib/format";
-import { EmptyState, ErrorState, LoadingState, Modal, Pagination, SearchInput, Select, StatusBadge, useDebounced } from "@/components/ui";
+import { EmptyState, ErrorState, LoadingState, Modal, Pagination, SearchInput, Select, StatusBadge, useDebounced, useToast } from "@/components/ui";
 import type { LogItem, Page } from "@/lib/types";
 
+/** encryptionVersion('v1'|'v2'|'field'|숫자)을 표시 문구로 바꿉니다. */
+function encVersionLabel(lang: "ko" | "en", v: number | string | null | undefined): string {
+  if (v === "field") return t(lang, "encFieldBadge");
+  if (v === "v1" || v === 1) return tf(lang, "encryptedV", { n: 1 });
+  if (v === "v2" || v === 2) return tf(lang, "encryptedV", { n: 2 });
+  return "암호화";
+}
+
 export default function LogsPage() {
+  const { lang } = useAuth(); const toast = useToast();
   const [tab, setTab] = useState<"requests" | "audit">("requests");
   const [items, setItems] = useState<LogItem[]>([]); const [total, setTotal] = useState(0);
   const [audit, setAudit] = useState<Record<string, unknown>[]>([]); const [auditTotal, setAuditTotal] = useState(0);
@@ -17,6 +28,7 @@ export default function LogsPage() {
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
   const [detail, setDetail] = useState<LogItem | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [exporting, setExporting] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -34,6 +46,19 @@ export default function LogsPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { setPage(1); }, [dq, method, statusGroup, transport, encrypted, tab]);
 
+  const exportLogs = async (format: "csv" | "json") => {
+    setExporting(format);
+    try {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      const name = await downloadFile(
+        `/api/logs/export${qs({ format, q: dq, method: method || undefined, status: statusGroup || undefined, transferType: transport || undefined, encrypted: encrypted || undefined })}`,
+        `sunset-gateway-logs-${stamp}.${format}`,
+      );
+      toast(tf(lang, "exported", { name }));
+    } catch (e) { toast(e instanceof Error ? e.message : "내보내기에 실패했습니다.", "error"); }
+    finally { setExporting(""); }
+  };
+
   const openDetail = async (l: LogItem) => {
     setDetail(l); setDetailLoading(true);
     try { const full = await get<LogItem>(`/api/logs/${l.id}`); setDetail({ ...l, ...full }); }
@@ -47,6 +72,10 @@ export default function LogsPage() {
         <div><h1>요청 로그</h1><div className="desc">게이트웨이를 통과한 모든 호출과 관리자 감사 기록입니다. 요청 추적 ID(x-sunset-request-id)로도 검색할 수 있습니다.</div></div>
         <span className="spacer" />
         <button type="button" className="btn" onClick={load}><RefreshCw size={15} />새로고침</button>
+        {tab === "requests" && <>
+          <button type="button" className="btn" disabled={!!exporting} onClick={() => exportLogs("csv")}><Download size={15} />{exporting === "csv" ? t(lang, "exporting") : t(lang, "exportCsv")}</button>
+          <button type="button" className="btn" disabled={!!exporting} onClick={() => exportLogs("json")}><FileJson size={15} />{exporting === "json" ? t(lang, "exporting") : t(lang, "exportJson")}</button>
+        </>}
       </div>
       <div className="chips" style={{ marginBottom: 14 }}>
         <button type="button" className={`chip ${tab === "requests" ? "active" : ""}`} onClick={() => setTab("requests")}><ScrollText size={15} />요청 로그</button>
@@ -76,7 +105,12 @@ export default function LogsPage() {
                     <td>{l.clientName || l.clientApp || "-"}<div className="small muted">{[l.clientOs, l.clientOsVersion].filter(Boolean).join(" ")}</div></td>
                     <td><StatusBadge status={l.statusCode ?? l.status} /></td>
                     <td>{fmtMs(l.durationMs)}</td>
-                    <td><span className="badge">{l.transferType || l.transport || "general"}</span>{l.encrypted ? <span className="badge yellow" style={{ marginLeft: 5 }}><Lock size={11} />암호화</span> : null}</td>
+                    <td><div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                      <span className="badge">{l.transferType || l.transport || "general"}</span>
+                      {l.encrypted ? <span className="badge yellow"><Lock size={11} />{encVersionLabel(lang, l.encryptionVersion)}</span> : null}
+                      {l.cacheHit === true && <span className="badge green"><Zap size={11} />{t(lang, "cacheHit")}</span>}
+                      {l.cacheHit === false && <span className="badge">{t(lang, "cacheMiss")}</span>}
+                    </div></td>
                     <td><div className="row-actions"><button type="button" className="btn btn-sm" onClick={() => openDetail(l)}><Eye size={14} />상세</button></div></td>
                   </tr>
                 ))}</tbody></table></div>
@@ -113,7 +147,8 @@ export default function LogsPage() {
             <dt>상태 코드</dt><dd><StatusBadge status={detail.statusCode ?? detail.status} /></dd>
             <dt>소요 시간</dt><dd>{fmtMs(detail.durationMs)}</dd>
             <dt>전송 방식</dt><dd>{detail.transferType || detail.transport || "general"}</dd>
-            <dt>본문 암호화</dt><dd>{detail.encrypted ? "예 (AES-256-GCM)" : "아니요"}</dd>
+            <dt>본문 암호화</dt><dd>{detail.encrypted ? `예 (AES-256-GCM · ${encVersionLabel(lang, detail.encryptionVersion)})` : "아니요"}</dd>
+            <dt>응답 캐시</dt><dd>{detail.cacheHit === true ? t(lang, "cacheHit") : detail.cacheHit === false ? t(lang, "cacheMiss") : "-"}</dd>
             <dt>오류</dt><dd>{detail.error ? String(detail.error) : "-"}</dd>
           </dl>
           <h3 style={{ margin: "18px 0 8px", fontSize: 13 }}>원본 레코드</h3>

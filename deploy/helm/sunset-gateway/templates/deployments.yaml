@@ -357,6 +357,7 @@ spec:
             {{- toYaml .Values.nginx.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           volumeMounts:

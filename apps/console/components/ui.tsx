@@ -120,6 +120,23 @@ export function Toggle({ checked, onChange, label, desc }: { checked: boolean; o
   );
 }
 
+/* ---------- option cards (설명 붙은 단일 선택, 예: 암호화 3단) ---------- */
+export interface OptionCard { value: string; label: string; desc: string; icon?: ReactNode; }
+export function OptionCards({ value, options, onChange, ariaLabel }: { value: string; options: OptionCard[]; onChange: (v: string) => void; ariaLabel?: string }) {
+  return (
+    <div className="opt-cards" role="radiogroup" aria-label={ariaLabel}>
+      {options.map((o) => (
+        <button key={o.value} type="button" role="radio" aria-checked={value === o.value}
+          className={`opt-card ${value === o.value ? "active" : ""}`} onClick={() => onChange(o.value)}>
+          <span className="opt-head">{o.icon}<span className="opt-label">{o.label}</span>
+            <span className="opt-radio" aria-hidden="true">{value === o.value && <span className="opt-dot" />}</span></span>
+          <span className="opt-desc">{o.desc}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* ---------- states ---------- */
 export function LoadingState() { const { lang } = useAuth(); return <div className="state"><div className="spinner" /><div>{t(lang, "loading")}</div></div>; }
 export function EmptyState({ message }: { message?: string }) { const { lang } = useAuth(); return <div className="state"><Inbox size={34} /><div className="state-title">{message || t(lang, "empty")}</div></div>; }
