@@ -210,6 +210,8 @@ jobs:
       - name: 클라이언트 테스트 앱·CLI 확인
         run: |
           curl -fsS -o /dev/null http://localhost:3201/
+          npm ci --no-audit --no-fund
+          npm run build -w @sunset/gateway-sdk
           node scripts/client-test.mjs --scenario health,session,auth,crud,files,encryption,sse,errors
 
       - name: 실패 시 로그 출력
