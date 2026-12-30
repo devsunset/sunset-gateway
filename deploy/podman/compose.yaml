@@ -72,6 +72,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.gateway
+      labels:
+        org.sunset.project: sunset-gateway
     image: sunset-gateway/gateway:latest
     container_name: sunset-gateway-gateway
     restart: unless-stopped
@@ -125,6 +127,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.sample-service
+      labels:
+        org.sunset.project: sunset-gateway
     image: sunset-gateway/sample-service:latest
     container_name: sunset-gateway-sample
     restart: unless-stopped
@@ -161,6 +165,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.console
+      labels:
+        org.sunset.project: sunset-gateway
       args:
         # NEXT_PUBLIC_*는 빌드 시점에 번들에 들어갑니다. 호스트 포트를 바꾸면 재빌드하십시오.
         NEXT_PUBLIC_CLIENT_TEST_URL: http://localhost:${CLIENT_TEST_PORT:-3201}
@@ -201,6 +207,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/container/Containerfile.client-test
+      labels:
+        org.sunset.project: sunset-gateway
       args:
         NEXT_PUBLIC_GATEWAY_URL: http://localhost:${GATEWAY_PORT:-8280}
         NEXT_PUBLIC_CONSOLE_URL: http://localhost:${CONSOLE_PORT:-3200}

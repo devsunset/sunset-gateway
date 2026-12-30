@@ -96,7 +96,7 @@ export default function RolesPage() {
         </>}>
           {formError && <div className="alert error">{formError}</div>}
           <div className="form-grid">
-            <div className="field"><label>{L(lang, "역할 이름", "Role name")}</label><input className="input" value={name} placeholder="operator" onChange={(e) => setName(e.target.value)} /></div>
+            <div className="field"><label>{L(lang, "역할 이름", "Role name")}</label><input className="input" value={name} placeholder="OPERATOR" onChange={(e) => setName(e.target.value)} /></div>
             <div className="field"><label>{L(lang, "설명", "Description")}</label><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} /></div>
           </div>
           <div className="field"><label>{L(lang, "권한 매트릭스", "Permission matrix")}</label>

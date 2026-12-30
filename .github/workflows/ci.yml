@@ -75,6 +75,23 @@ jobs:
       - name: 라이선스 검사
         run: node scripts/check-licenses.mjs
 
+      - name: 문서 링크 검사
+        run: |
+          node --check scripts/check-docs-links.mjs
+          node scripts/check-docs-links.mjs
+
+      - name: install.sh 스모크 검사
+        run: |
+          ./install.sh --help > /dev/null
+          set +e
+          ./install.sh --unknown-option-for-ci > /dev/null 2>&1
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "install.sh가 알 수 없는 옵션을 종료 코드 2로 거부하지 않았습니다(실제: $code)." >&2
+            exit 1
+          fi
+
       - name: 셸 스크립트 문법 검사
         run: |
           bash -n install.sh

@@ -48,8 +48,10 @@ call :maybe_reset
 if errorlevel 1 goto fail_exit
 call :ensure_env
 if errorlevel 1 goto fail_exit
+call :capture_old_images
 call :start_stack
 if errorlevel 1 goto stack_failed
+call :cleanup_old_images
 call :print_result
 exit /b 0
 
@@ -171,6 +173,31 @@ for /f "usebackq tokens=1,* delims==" %%A in ("%ENV_FILE%") do (
 )
 exit /b 0
 
+:string_length
+rem %1 = 문자열(16진수 비밀값), 결과는 STRING_LENGTH에 담깁니다(최대 256자까지 셉니다).
+set "STRING_LENGTH=0"
+set "_LEN_VALUE=%~1"
+for /l %%I in (1,1,256) do (
+  if not "!_LEN_VALUE!"=="" (
+    set "_LEN_VALUE=!_LEN_VALUE:~1!"
+    set /a STRING_LENGTH+=1
+  )
+)
+exit /b 0
+
+:set_env_value
+rem %1 = 키, %2 = 값. 기존 키 줄을 모두 지우고 한 줄만 남깁니다(중복 방지).
+set "_SET_KEY=%~1"
+set "_SET_VALUE=%~2"
+set "_ENV_TMP=%ENV_FILE%.tmp"
+if exist "%_ENV_TMP%" del /q "%_ENV_TMP%"
+findstr /v /b /c:"%_SET_KEY%=" "%ENV_FILE%" > "%_ENV_TMP%" 2>nul
+rem 남은 줄이 없으면 findstr가 errorlevel 1을 내지만 임시 파일은 만들어집니다.
+move /y "%_ENV_TMP%" "%ENV_FILE%" >nul
+if not exist "%ENV_FILE%" exit /b 1
+>>"%ENV_FILE%" echo %_SET_KEY%=%_SET_VALUE%
+exit /b 0
+
 :ensure_env
 if exist "%ENV_FILE%" goto env_exists
 echo [install] 비밀값을 생성해 .env를 만듭니다(이 파일은 git에 올라가지 않습니다).
@@ -180,9 +207,12 @@ call :random_secret 32
 set "JWT_VALUE=!RANDOM_SECRET!"
 call :random_secret 12
 set "ADMIN_VALUE=!RANDOM_SECRET!"
-if "!PG_PASSWORD!"=="" goto secret_failed
-if "!JWT_VALUE!"=="" goto secret_failed
-if "!ADMIN_VALUE!"=="" goto secret_failed
+call :string_length "!PG_PASSWORD!"
+if !STRING_LENGTH! LSS 36 goto secret_failed
+call :string_length "!JWT_VALUE!"
+if !STRING_LENGTH! LSS 64 goto secret_failed
+call :string_length "!ADMIN_VALUE!"
+if !STRING_LENGTH! LSS 24 goto secret_failed
 goto secret_ok
 :secret_failed
 echo [install] 실패: 비밀값 생성에 실패했습니다. PowerShell 실행이 막혀 있는지 확인하십시오.
@@ -230,7 +260,16 @@ for %%K in (JWT_SECRET ADMIN_PASSWORD POSTGRES_PASSWORD) do (
   call :read_env %%K
   if "!READ_ENV_VALUE!"=="" (
     call :random_secret 24
-    >>"%ENV_FILE%" echo %%K=!RANDOM_SECRET!
+    call :string_length "!RANDOM_SECRET!"
+    if !STRING_LENGTH! LSS 48 (
+      echo [install] 실패: 비밀값 생성에 실패했습니다. PowerShell 실행이 막혀 있는지 확인하십시오.
+      exit /b 1
+    )
+    call :set_env_value %%K "!RANDOM_SECRET!"
+    if errorlevel 1 (
+      echo [install] 실패: .env의 %%K를 교체하지 못했습니다.
+      exit /b 1
+    )
     echo [install] .env에 %%K를 새로 생성했습니다.
   )
 )
@@ -308,6 +347,44 @@ goto wait_loop
 echo [install] 주의: 현재 스택 상태와 최근 로그입니다.
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" ps
 %COMPOSE% -f "%COMPOSE_FILE%" --env-file "%ENV_FILE%" logs --tail=80
+exit /b 0
+
+rem ------------------------------------------------------------- 옛 이미지 정리
+rem 재실행 재빌드로 밀려난 이 프로젝트의 옛 이미지만 정리합니다.
+rem 다른 프로젝트 이미지는 건드리지 않으며, 정리 실패는 설치를 막지 않습니다.
+:capture_old_images
+set "OLD_IMAGE_IDS="
+for /f "delims=" %%I in ('podman images --filter "reference=sunset-gateway/*" --format "{{.ID}}" 2^>nul') do (
+  set "OLD_IMAGE_IDS=!OLD_IMAGE_IDS! %%I"
+)
+exit /b 0
+
+:cleanup_old_images
+set /a REMOVED=0
+for %%I in (!OLD_IMAGE_IDS!) do (
+  set "STILL_TAGGED=0"
+  for /f "delims=" %%C in ('podman images --filter "reference=sunset-gateway/*" --format "{{.ID}}" 2^>nul') do (
+    if "%%C"=="%%I" set "STILL_TAGGED=1"
+  )
+  set "IN_USE=0"
+  for /f "delims=" %%U in ('podman ps -a --format "{{.ImageID}}" 2^>nul') do (
+    echo %%U | findstr /c:"%%I" >nul && set "IN_USE=1"
+  )
+  if "!STILL_TAGGED!"=="0" if "!IN_USE!"=="0" (
+    podman rmi %%I >nul 2>&1
+    if errorlevel 1 (
+      echo [install] 주의: 옛 이미지 %%I 정리에 실패했습니다^(설치는 정상 완료^).
+    ) else (
+      echo [install] 옛 이미지 정리: %%I
+      set /a REMOVED+=1
+    )
+  )
+)
+for /f "delims=" %%P in ('podman image prune --force --filter "label=org.sunset.project=sunset-gateway" 2^>nul') do (
+  echo [install] 라벨 dangling 이미지 정리: %%P
+  set /a REMOVED+=1
+)
+if !REMOVED! EQU 0 echo [install] 정리할 옛 이미지가 없습니다.
 exit /b 0
 
 rem ---------------------------------------------------------------- 기동·복구

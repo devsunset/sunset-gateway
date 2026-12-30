@@ -129,3 +129,19 @@
 - 미검증: 사용자 PC install.bat 실제 실행, Android 실기기 실행,
   Kubernetes 실클러스터·Helm 설치·Quadlet systemd 기동, TLS 실적용,
   외부 AI 실호출, 실제 PostgreSQL·Redis 로컬 기동(CI compose가 검증).
+
+## 전체 구현물 통합테스트 (2026-12-31)
+- 실스택(Go 게이트웨이·샘플·콘솔·클라이언트 테스트) 기동 후 전 영역 실측:
+  게이트웨이 핵심 52건, 콘솔 전 메뉴 캡쳐 58장(데스크톱·모바일·스킨 3종,
+  넘침·콘솔 오류 0), 클라이언트 테스트 웹 18/18·HTML 20/20·CLI 28/28,
+  Kotlin 예제 12/12, 스모크 전체, 설정 반영(업로드·속도·세션 TTL) 전후 측정,
+  보안 케이스(인증 우회·권한 상승·SSRF·CRLF·로그인 잠금·감사 로그) 통과.
+- 발견해 고친 결함: 표준 Content-Encoding gzip 미해제, Kotlin SDK 빈 본문
+  POST 400, 플레이그라운드 권한 미적용, 대시보드 무권한 링크·API 호출,
+  역할 이름 플레이스홀더 불일치, 낡은 CORS 안내, install.bat/sh 정합성
+  (비밀값 길이 검증·중복 키 방지·CLIENT_TEST_PORT 보충), 문서 링크 검사 CI 추가.
+- install 재실행 시 재빌드로 밀려난 이 프로젝트(sunset-gateway) 옛 이미지와
+  라벨 dangling 이미지만 기동 성공 후 자동 정리한다. 다른 프로젝트 이미지는
+  건드리지 않으며 정리 실패는 설치를 막지 않는다. podman 스텁으로 실측 확인.
+- 미검증: 사용자 PC install.bat·podman 실기동, Android 실기기,
+  Kubernetes 실클러스터·TLS, Helm lint 실실행(CI가 담당).

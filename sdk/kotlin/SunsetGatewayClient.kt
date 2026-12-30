@@ -170,7 +170,8 @@ class SunsetGatewayClient(
 
     private fun executeRaw(request: Request): RawResponse {
         httpClient.newCall(request).execute().use { response ->
-            return RawResponse(response.code, response.headers, response.body?.bytes() ?: ByteArray(0))
+            // OkHttp 5부터 Response.body는 non-null이라 safe-call이 필요 없습니다.
+            return RawResponse(response.code, response.headers, response.body.bytes())
         }
     }
 
@@ -297,8 +298,9 @@ class SunsetGatewayClient(
         val requestBody: RequestBody? = when {
             bodyJson == null -> {
                 require(!fieldEncryption) { "encryptFields는 본문이 있는 요청에서만 쓸 수 있습니다." }
-                if (upperMethod == "POST" || upperMethod == "PUT") {
-                    "".toRequestBody(JSON_MEDIA_TYPE)
+                if (upperMethod == "POST" || upperMethod == "PUT" || upperMethod == "PATCH") {
+                    // 빈 본문은 JSON 파서를 쓰는 업스트림이 거부하므로 {}를 보냅니다.
+                    "{}".toRequestBody(JSON_MEDIA_TYPE)
                 } else {
                     null
                 }

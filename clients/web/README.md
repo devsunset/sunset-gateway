@@ -44,12 +44,11 @@ CORS_ORIGINS=null
 CORS_ORIGINS=http://localhost:8080,http://localhost:3200
 ```
 
-주의: 현재 게이트웨이 CORS 허용 메서드는 `GET, HEAD, POST`뿐이라,
-다른 오리진에서는 **수정(PUT)·삭제(DELETE)** 가 프리플라이트에서 막힙니다.
-그 두 가지는 아래 프록시 경유(같은 오리진)에서 실행하십시오.
-또한 CORS 노출 헤더가 설정돼 있지 않아, 다른 오리진에서는
-`x-sunset-*` 응답 헤더를 JS가 읽지 못합니다. 이 페이지는 요청마다
-`x-request-id`를 직접 보내 추적 ID를 표시하므로 그 영향은 없습니다.
+`CORS_ORIGINS`에 오리진을 넣으면 허용 메서드는
+`GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS`이며,
+`x-request-id`·`x-sunset-duration-ms`·`x-sunset-encrypted` 등
+노출 헤더도 JS가 읽을 수 있습니다. 오리진을 넣지 않으면
+아래 프록시 경유(같은 오리진)에서 실행하십시오.
 
 ### 방법 2 · 클라이언트 테스트 앱(3201) 프록시 경유
 

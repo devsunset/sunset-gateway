@@ -354,7 +354,10 @@ type preparedBody struct {
 	encryptionVersion string
 	key               []byte
 	replayable        bool
-	validationError   *ApiError
+	// decompressed: 표준 Content-Encoding(gzip)을 게이트웨이가 해제했으므로
+	// 업스트림에는 Content-Encoding 표기를 보내지 않습니다.
+	decompressed    bool
+	validationError *ApiError
 }
 
 func (p *preparedBody) bodyReader() io.Reader {
@@ -503,12 +506,68 @@ func gunzipBytes(data []byte, limit int64) ([]byte, error) {
 	return out, nil
 }
 
+// 표준 Content-Encoding 해석: gzip 층 수와, 해제할 수 없는 인코딩(br 등)
+// 포함 여부를 반환합니다. 인코딩은 적용 순서대로 나열되므로 gzip이 여러 번
+// 나오면 그만큼 겹쳐 해제합니다. identity와 빈 값은 인코딩 없음입니다.
+//
+// 전용 헤더 X-Sunset-Content-Encoding: gzip은 의미가 다릅니다. 암호화
+// 본문에서는 compress-then-encrypt의 안쪽 층(복호화 후 해제)이고,
+// 표준 Content-Encoding: gzip은 암호문 바깥층(복호화 전 해제)입니다.
+// 둘 다 오면 바깥층부터 해제하고 복호화한 뒤 안쪽 층을 해제합니다.
+func parseContentEncoding(r *http.Request) (gzipLayers int, unsupported bool) {
+	for _, value := range r.Header.Values("Content-Encoding") {
+		for _, coding := range strings.Split(value, ",") {
+			switch strings.ToLower(strings.TrimSpace(coding)) {
+			case "", "identity":
+			case "gzip", "x-gzip":
+				gzipLayers++
+			default:
+				unsupported = true
+			}
+		}
+	}
+	return gzipLayers, unsupported
+}
+
+func contentEncodingInvalidError() *ApiError {
+	return &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
+		Message: "gzip 본문을 해제할 수 없습니다."}
+}
+
+// gunzipLayer는 gzip 한 층을 해제합니다. 깨진 gzip은 400, 해제 후 상한
+// 초과는 413으로 구분합니다.
+func gunzipLayer(data []byte, limit int64) ([]byte, error) {
+	out, err := gunzipBytes(data, limit)
+	if err != nil {
+		if errors.Is(err, errBodyTooLarge) {
+			return nil, &ApiError{Status: 413, Code: "BODY_TOO_LARGE",
+				Message: "본문 용량 제한을 초과했습니다."}
+		}
+		return nil, contentEncodingInvalidError()
+	}
+	return out, nil
+}
+
+// isCorruptGzipError는 스트림 해제 중 깨진 gzip으로 볼 수 있는 오류인지 봅니다.
+func isCorruptGzipError(err error) bool {
+	if errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) {
+		return true
+	}
+	var corrupt flate.CorruptInputError
+	return errors.As(err, &corrupt)
+}
+
 func isMultipartRequest(r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return err == nil && mediaType == "multipart/form-data"
 }
 
-func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBody, error) {
+// prepareMultipart는 body(표준 Content-Encoding gzip이면 해제된 스트림)를
+// 파트 단위로 검사하며 새 경계로 다시 써서 중계합니다. gzipEncoded면
+// 해제 중 깨진 gzip을 400 CONTENT_ENCODING_INVALID로 보고합니다.
+func (a *App) prepareMultipart(
+	r *http.Request, snapshot *Snapshot, body io.Reader, gzipEncoded bool,
+) (*preparedBody, error) {
 	maxBytes := int64(clampSettingNumber(snapshot.Settings,
 		"upload.maxBytes", 10*1024*1024, 1, 1024*1024*1024))
 	allowed := settingStringList(snapshot.Settings, "upload.allowedExtensions")
@@ -516,7 +575,10 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 	if err != nil || params["boundary"] == "" {
 		return nil, errors.New("멀티파트 경계를 찾을 수 없습니다")
 	}
-	reader := multipart.NewReader(r.Body, params["boundary"])
+	// 파트 내용 합계는 아래에서 maxBytes로 제한하고, 경계 탐색이 읽는
+	// 전체 스트림도 헤더 여유를 더한 상한으로 묶어 gzip 폭탄을 막습니다.
+	reader := multipart.NewReader(
+		&limitReader{reader: body, limit: maxBytes + 1024*1024}, params["boundary"])
 	checkExtension := func(filename string) error {
 		ext := ""
 		if parts := strings.Split(filename, "."); len(parts) > 0 {
@@ -531,6 +593,13 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 	// 첫 파트는 미리 확인해 확장자 위반을 업스트림 연결 전에 400으로 거부합니다.
 	first, firstErr := reader.NextPart()
 	if firstErr != nil && firstErr != io.EOF {
+		if gzipEncoded && isCorruptGzipError(firstErr) {
+			return nil, contentEncodingInvalidError()
+		}
+		if errors.Is(firstErr, errBodyTooLarge) {
+			return nil, &ApiError{Status: 413, Code: "UPLOAD_TOO_LARGE",
+				Message: "업로드 용량 제한을 초과했습니다."}
+		}
 		return nil, firstErr
 	}
 	if first != nil && first.FileName() != "" {
@@ -626,6 +695,15 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 				return
 			}
 			if copyErr != nil {
+				// 깨진 gzip·용량 초과는 업스트림 오류가 아니라 클라이언트
+				// 오류로 보고합니다(validationError가 응답을 결정합니다).
+				switch {
+				case gzipEncoded && isCorruptGzipError(copyErr):
+					prepared.validationError = contentEncodingInvalidError()
+				case errors.Is(copyErr, errBodyTooLarge):
+					prepared.validationError = &ApiError{Status: 413, Code: "UPLOAD_TOO_LARGE",
+						Message: "업로드 용량 제한을 초과했습니다."}
+				}
 				_ = pipeWriter.CloseWithError(copyErr)
 				return
 			}
@@ -633,6 +711,13 @@ func (a *App) prepareMultipart(r *http.Request, snapshot *Snapshot) (*preparedBo
 			if err == io.EOF {
 				part = nil
 			} else if err != nil {
+				switch {
+				case gzipEncoded && isCorruptGzipError(err):
+					prepared.validationError = contentEncodingInvalidError()
+				case errors.Is(err, errBodyTooLarge):
+					prepared.validationError = &ApiError{Status: 413, Code: "UPLOAD_TOO_LARGE",
+						Message: "업로드 용량 제한을 초과했습니다."}
+				}
 				_ = pipeWriter.CloseWithError(err)
 				return
 			}
@@ -653,7 +738,11 @@ func (a *App) prepareBody(
 	mode := normalizeEncryptionMode(route)
 	encryptedHeader := r.Header.Get("X-Sunset-Encrypted")
 	fieldsHeader := r.Header.Get("X-Sunset-Encrypted-Fields")
-	gzipRequest := r.Header.Get("X-Sunset-Content-Encoding") == "gzip"
+	// 전용 헤더: 암호화 안쪽 층(암호화 없으면 본문 자체)의 gzip 선언.
+	gzipRequest := strings.EqualFold(
+		strings.TrimSpace(r.Header.Get("X-Sunset-Content-Encoding")), "gzip")
+	// 표준 헤더: 전송 인코딩이라 암호문 바깥층까지 포함해 가장 먼저 해제합니다.
+	standardGzipLayers, unsupportedEncoding := parseContentEncoding(r)
 	var fields []string
 	for _, field := range strings.Split(fieldsHeader, ",") {
 		if field = strings.TrimSpace(field); field != "" {
@@ -710,14 +799,44 @@ func (a *App) prepareBody(
 			return nil, &ApiError{Status: 400, Code: "ENCRYPTED_BODY_INVALID",
 				Message: "멀티파트 본문은 암호화할 수 없습니다."}
 		}
-		return a.prepareMultipart(r, snapshot)
+		if unsupportedEncoding {
+			// 파트를 검사해야 하므로 해제할 수 없는 인코딩은 통과시키지 않습니다.
+			return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
+				Message: "지원하지 않는 Content-Encoding입니다."}
+		}
+		// 표준 gzip(바깥층)과 전용 헤더 gzip(안쪽 층)을 스트림으로 해제합니다.
+		layers := standardGzipLayers
+		if gzipRequest {
+			layers++
+		}
+		body := io.Reader(r.Body)
+		for i := 0; i < layers; i++ {
+			gzipReader, err := gzip.NewReader(body)
+			if err != nil {
+				return nil, contentEncodingInvalidError()
+			}
+			// 멀티파트 중계 고루틴이 비동기로 읽으므로 여기서 닫지 않습니다.
+			body = gzipReader
+		}
+		prepared, err := a.prepareMultipart(r, snapshot, body, layers > 0)
+		if err != nil {
+			return nil, err
+		}
+		prepared.decompressed = standardGzipLayers > 0
+		return prepared, nil
 	}
 	if !hasBodyMethod {
 		return empty, nil
 	}
 
 	originalContentType := r.Header.Get("Content-Type")
-	buffered := version != "none" || gzipRequest
+	if unsupportedEncoding && (version != "none" || gzipRequest || standardGzipLayers > 0) {
+		// 본문을 해석해야 하거나 gzip과 섞인 경우, 해제할 수 없는 인코딩은
+		// 거부합니다. 평문 단독이면 업스트림 계약으로 보고 그대로 통과시킵니다.
+		return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
+			Message: "지원하지 않는 Content-Encoding입니다."}
+	}
+	buffered := version != "none" || gzipRequest || standardGzipLayers > 0
 	if !buffered {
 		// 일반 본문은 버퍼링 없이 스트림으로 중계합니다.
 		if r.ContentLength == 0 {
@@ -740,8 +859,17 @@ func (a *App) prepareBody(
 	if err != nil {
 		return nil, err
 	}
+	// 표준 Content-Encoding은 바깥층이므로 복호화·파싱 전에 먼저 해제합니다.
+	for i := 0; i < standardGzipLayers; i++ {
+		raw, err = gunzipLayer(raw, a.bufferedLimit())
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Node판 JSON 파서는 content-type이 application/json인 본문을 먼저 검증합니다.
-	if strings.HasPrefix(originalContentType, "application/json") &&
+	// 전용 헤더 gzip의 안쪽 층이 남은 평문·필드 본문은 각 분기에서 해제 후 검증합니다.
+	innerGzipPending := gzipRequest && version != "v1" && version != "v2"
+	if !innerGzipPending && strings.HasPrefix(originalContentType, "application/json") &&
 		len(bytes.TrimSpace(raw)) > 0 && !json.Valid(raw) {
 		return nil, badRequestError("JSON 본문 형식이 올바르지 않습니다.", "")
 	}
@@ -771,12 +899,11 @@ func (a *App) prepareBody(
 					Message: "본문 복호화에 실패했습니다."}
 			}
 		}
-		// 압축 순서: compress-then-encrypt이므로 복호화 후 gunzip합니다.
+		// 압축 순서: compress-then-encrypt이므로 복호화 후 안쪽 층을 gunzip합니다.
 		if gzipRequest {
-			plaintext, err = gunzipBytes(plaintext, a.bufferedLimit())
+			plaintext, err = gunzipLayer(plaintext, a.bufferedLimit())
 			if err != nil {
-				return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
-					Message: "gzip 본문을 해제할 수 없습니다."}
+				return nil, err
 			}
 		}
 		contentType := originalContentType
@@ -787,6 +914,7 @@ func (a *App) prepareBody(
 			bytes: plaintext, contentType: contentType, hasContentType: true,
 			contentLength: int64(len(plaintext)), transferType: "general",
 			encrypted: true, encryptionVersion: version, key: key, replayable: true,
+			decompressed: standardGzipLayers > 0,
 		}, nil
 	}
 
@@ -794,6 +922,16 @@ func (a *App) prepareBody(
 		key, err := a.clientKeyOrThrow(client)
 		if err != nil {
 			return nil, err
+		}
+		if gzipRequest {
+			raw, err = gunzipLayer(raw, a.bufferedLimit())
+			if err != nil {
+				return nil, err
+			}
+			if strings.HasPrefix(originalContentType, "application/json") &&
+				len(bytes.TrimSpace(raw)) > 0 && !json.Valid(raw) {
+				return nil, badRequestError("JSON 본문 형식이 올바르지 않습니다.", "")
+			}
 		}
 		if err := rejectDuplicateJSONKeys(raw); err != nil {
 			return nil, &ApiError{Status: 400, Code: "ENCRYPTED_FIELD_INVALID",
@@ -817,20 +955,28 @@ func (a *App) prepareBody(
 			bytes: body, contentType: "application/json", hasContentType: true,
 			contentLength: int64(len(body)), transferType: "general",
 			encrypted: true, encryptionVersion: "field", key: key, replayable: true,
+			decompressed: standardGzipLayers > 0,
 		}, nil
 	}
 
-	// gzip 평문 요청
-	plaintext, err := gunzipBytes(raw, a.bufferedLimit())
-	if err != nil {
-		return nil, &ApiError{Status: 400, Code: "CONTENT_ENCODING_INVALID",
-			Message: "gzip 본문을 해제할 수 없습니다."}
+	// gzip 평문 요청: 표준 바깥층은 위에서 해제했고 전용 헤더 층만 남았습니다.
+	plaintext := raw
+	if gzipRequest {
+		plaintext, err = gunzipLayer(raw, a.bufferedLimit())
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(originalContentType, "application/json") &&
+			len(bytes.TrimSpace(plaintext)) > 0 && !json.Valid(plaintext) {
+			return nil, badRequestError("JSON 본문 형식이 올바르지 않습니다.", "")
+		}
 	}
 	return &preparedBody{
 		bytes: plaintext, contentType: originalContentType,
 		hasContentType: originalContentType != "",
 		contentLength:  int64(len(plaintext)), transferType: "general",
 		encryptionVersion: "none", replayable: true,
+		decompressed: standardGzipLayers > 0,
 	}, nil
 }
 
@@ -872,6 +1018,7 @@ func (a *App) buildUpstreamHeaders(
 	for name, values := range r.Header {
 		lower := strings.ToLower(name)
 		if hopByHopHeaders[lower] || lower == "content-type" ||
+			(lower == "content-encoding" && prepared.decompressed) ||
 			strings.HasPrefix(lower, "x-sunset-") ||
 			strings.HasPrefix(lower, "x-forwarded-") ||
 			lower == "forwarded" || lower == "x-real-ip" {
@@ -897,6 +1044,10 @@ func (a *App) buildUpstreamHeaders(
 			continue
 		}
 		headers.Set(name, value)
+	}
+	if prepared.decompressed {
+		// 해제한 본문에 인코딩 표기가 남으면 업스트림이 다시 해제하려 합니다.
+		headers.Del("Content-Encoding")
 	}
 	headers.Set("X-Request-Id", rc.RequestID)
 	headers.Set("Traceparent", formatTraceparent(trace))

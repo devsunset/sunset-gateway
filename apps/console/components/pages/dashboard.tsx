@@ -24,7 +24,7 @@ export function healthBadge(r: Record<string, unknown>, lang: "ko" | "en" = "ko"
 }
 
 export default function DashboardPage() {
-  const { lang } = useAuth();
+  const { lang, can } = useAuth();
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null);
   const [series, setSeries] = useState<Record<string, unknown>[]>([]);
   const [logs, setLogs] = useState<LogItem[]>([]);
@@ -35,11 +35,12 @@ export default function DashboardPage() {
   const load = useCallback(async () => {
     setLoading(true); setError("");
     try {
+      // 권한 없는 영역 API는 호출하지 않습니다(403 콘솔 오류·빈 상태 오표시 방지).
       const [s, ts, lg, rt] = await Promise.allSettled([
         get<Record<string, unknown>>("/api/dashboard/summary"),
-        get<unknown>("/api/monitoring/timeseries?hours=24"),
-        get<Page<LogItem>>("/api/logs?page=1&pageSize=8&sort=createdAt&order=desc"),
-        get<Page<RouteItem>>("/api/routes?page=1&pageSize=100"),
+        can("monitoring:view") ? get<unknown>("/api/monitoring/timeseries?hours=24") : Promise.reject(new Error("no-permission")),
+        can("logs:view") ? get<Page<LogItem>>("/api/logs?page=1&pageSize=8&sort=createdAt&order=desc") : Promise.reject(new Error("no-permission")),
+        can("routes:view") ? get<Page<RouteItem>>("/api/routes?page=1&pageSize=100") : Promise.reject(new Error("no-permission")),
       ]);
       if (s.status === "fulfilled") setSummary(s.value); else throw s.reason;
       if (ts.status === "fulfilled") setSeries(asArray(ts.value));
@@ -47,7 +48,7 @@ export default function DashboardPage() {
       if (rt.status === "fulfilled") setRoutes(rt.value.items || []);
     } catch (e) { setError(e instanceof Error ? e.message : "불러오지 못했습니다."); }
     finally { setLoading(false); }
-  }, []);
+  }, [can]);
   useEffect(() => { void load(); }, [load]);
 
   if (loading) return <LoadingState />;
@@ -82,7 +83,7 @@ export default function DashboardPage() {
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-head"><Activity size={16} color="var(--accent)" /><h3>{L(lang, "최근 24시간 요청 추이", "Requests, last 24 hours")}</h3>
-          <Link href="/monitoring" className="btn btn-sm"><Gauge size={14} />{L(lang, "모니터링", "Monitoring")}<ArrowRight size={14} /></Link></div>
+          {can("monitoring:view") && <Link href="/monitoring" className="btn btn-sm"><Gauge size={14} />{L(lang, "모니터링", "Monitoring")}<ArrowRight size={14} /></Link>}</div>
         {series.length === 0 ? <EmptyState message={L(lang, "아직 집계된 요청이 없습니다. 플레이그라운드에서 호출해 보세요.", "No requests yet. Try a call from the playground.")} /> : (
           <ChartView config={{ type: "line", data: { labels, datasets: [
             { label: L(lang, "요청", "Requests"), data: series.map((p) => Number(pick(p, ["requests", "count", "total"], 0))), borderColor: ACCENT, backgroundColor: "rgba(245,158,11,.14)", fill: true, tension: .3, pointRadius: 2 },
@@ -94,7 +95,7 @@ export default function DashboardPage() {
       <div className="grid-2">
         <div className="card">
           <div className="card-head"><Route size={16} color="var(--accent)" /><h3>{L(lang, "라우트 상태", "Route status")}</h3>
-            <Link href="/routes" className="btn btn-sm"><Route size={14} />{L(lang, "라우트 관리", "Manage routes")}</Link></div>
+            {can("routes:view") && <Link href="/routes" className="btn btn-sm"><Route size={14} />{L(lang, "라우트 관리", "Manage routes")}</Link>}</div>
           {routes.length === 0 ? <EmptyState message={L(lang, "등록된 라우트가 없습니다.", "No routes registered.")} /> : (
             <div className="table-wrap"><table className="tbl tbl-compact tbl-dash-routes"><thead><tr><th>{L(lang, "라우트", "Route")}</th><th>{L(lang, "상태", "Status")}</th><th>{L(lang, "헬스·서킷", "Health · Circuit")}</th></tr></thead>
               <tbody>{routes.slice(0, 8).map((r) => (
@@ -106,7 +107,7 @@ export default function DashboardPage() {
         </div>
         <div className="card">
           <div className="card-head"><ScrollText size={16} color="var(--accent)" /><h3>{L(lang, "최근 요청 로그", "Recent request logs")}</h3>
-            <Link href="/logs" className="btn btn-sm"><ScrollText size={14} />{L(lang, "전체 로그", "All logs")}</Link></div>
+            {can("logs:view") && <Link href="/logs" className="btn btn-sm"><ScrollText size={14} />{L(lang, "전체 로그", "All logs")}</Link>}</div>
           {logs.length === 0 ? <EmptyState message={L(lang, "아직 요청 로그가 없습니다.", "No request logs yet.")} /> : (
             <div className="table-wrap"><table className="tbl tbl-compact tbl-dash-logs"><thead><tr><th>{L(lang, "시각", "Time")}</th><th>{L(lang, "요청", "Request")}</th><th>{L(lang, "상태", "Status")}</th><th>{L(lang, "소요", "Duration")}</th></tr></thead>
               <tbody>{logs.map((l) => (

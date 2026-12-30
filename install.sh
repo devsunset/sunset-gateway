@@ -206,7 +206,7 @@ ensure_env() {
     # 새 환경 변수는 없을 때만 기본값으로 보충합니다(업그레이드 시 자동 반영).
     # 키가 이미 있으면(빈 값 포함) 운영자가 정한 값으로 보고 건드리지 않습니다.
     local pair
-    for pair in "CORS_ORIGINS=" "TRUST_PROXY=false" \
+    for pair in "CLIENT_TEST_PORT=3201" "CORS_ORIGINS=" "TRUST_PROXY=false" \
                 "BODY_LIMIT_BYTES=104857600" "OTEL_EXPORTER_OTLP_ENDPOINT="; do
       key="${pair%%=*}"
       if ! grep -q "^$key=" "$ENV_FILE"; then
@@ -330,6 +330,46 @@ show_diagnostics() {
   compose logs --tail=80 || true
 }
 
+# ------------------------------------------------------- 옛 이미지 정리
+# 재실행할 때마다 재빌드로 밀려난 이 프로젝트의 옛 이미지가 쌓이지 않게,
+# 기동 성공 후 sunset-gateway 이미지 중 교체된 구버전과 라벨이 붙은
+# dangling 이미지만 정리합니다. 다른 프로젝트 이미지는 건드리지 않으며,
+# 정리 실패는 설치 실패로 이어지지 않습니다.
+OLD_IMAGE_IDS=""
+capture_old_images() {
+  OLD_IMAGE_IDS="$(podman images --filter 'reference=sunset-gateway/*' \
+    --format '{{.ID}}' 2>/dev/null | sort -u || true)"
+}
+
+cleanup_old_images() {
+  local removed=0 id in_use
+  in_use="$(podman ps -a --format '{{.ImageID}}' 2>/dev/null || true)"
+  for id in $OLD_IMAGE_IDS; do
+    # 지금 태그가 가리키는 이미지거나 컨테이너가 쓰는 이미지는 남깁니다.
+    if podman images --filter 'reference=sunset-gateway/*' --format '{{.ID}}' 2>/dev/null | grep -qx "$id"; then
+      continue
+    fi
+    if echo "$in_use" | grep -q "$id"; then continue; fi
+    if podman rmi "$id" >/dev/null 2>&1; then
+      log "옛 이미지 정리: $id"
+      removed=$((removed + 1))
+    else
+      warn "옛 이미지 $id 정리에 실패했습니다(설치는 정상 완료)."
+    fi
+  done
+  # 라벨이 붙은 dangling(태그 없는) 이 프로젝트 이미지만 정리합니다.
+  local pruned
+  pruned="$(podman image prune --force --filter 'label=org.sunset.project=sunset-gateway' 2>/dev/null || true)"
+  if [ -n "$pruned" ]; then
+    log "라벨 dangling 이미지 정리:"
+    echo "$pruned" | sed 's/^/[install]   /'
+  fi
+  if [ "$removed" -eq 0 ] && [ -z "$pruned" ]; then
+    log "정리할 옛 이미지가 없습니다."
+  fi
+  return 0
+}
+
 # ------------------------------------------------------------------- 기동·복구
 start_stack() {
   local attempt
@@ -388,7 +428,9 @@ main() {
   ensure_compose
   maybe_reset
   ensure_env
+  capture_old_images
   if start_stack; then
+    cleanup_old_images || true
     print_result
   else
     show_diagnostics

@@ -63,8 +63,8 @@ Gradle Wrapper(`gradlew`, `gradle/wrapper/gradle-wrapper.jar`)가 포함돼 있�
 ## 데모 기본값 주의
 
 기본 API 키·암호화 키·클라이언트 앱 ID(`demo-web`)·데모 계정(`demo`)은
-`apps/gateway/src/config.ts`의 `DEMO_*` 값과 짝을 이루는 **로컬 데모 전용**
-기본값입니다. 운영 환경에서는 콘솔에서 발급한 키로 교체하고 데모 클라이언트를
+`apps/gateway/config.go`의 데모 키 상수(`demoAPIKey`·`demoEncryptionKeyB64`)와
+짝을 이루는 **로컬 데모 전용** 기본값입니다. 운영 환경에서는 콘솔에서 발급한 키로 교체하고 데모 클라이언트를
 삭제하십시오. 설정 화면에서도 같은 경고를 표시합니다.
 
 ## 시나리오 순서 (원클릭 전체 실행)
@@ -108,12 +108,3 @@ clients/android/
       screens/                       홈·인증·호출·CRUD·파일·로그·설정
     src/test/.../CryptoFrameTest.kt  v2 프레임·필드 암호화 단위 테스트
 ```
-
-## 스크린샷
-
-<!-- TODO: 에뮬레이터 실행 후 홈/전체 시나리오/암호화 비교/로그 화면 캡쳐를 여기에 넣으십시오. -->
-<!-- 예: ![홈](docs/screenshots/home.png) -->
-
-| 홈 | 전체 시나리오 | 암호화 비교 | 로그 상세 |
-| --- | --- | --- | --- |
-| (캡쳐 자리) | (캡쳐 자리) | (캡쳐 자리) | (캡쳐 자리) |

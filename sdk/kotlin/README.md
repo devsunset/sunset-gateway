@@ -12,9 +12,11 @@ Android/Kotlin용 단일 파일 클라이언트입니다. `SunsetGatewayClient.k
 - 멀티파트 업로드와 파일 다운로드
 - 계약 오류 응답 `{error: {code, message}}`를 `SunsetGatewayException`으로 변환
 
-> **검증 상태 안내**: 이 클라이언트는 이 저장소의 개발 환경에 Android/Kotlin 빌드 도구가 없어
-> **빌드 검증을 하지 않았습니다.** OkHttp 4.x API와 Android 기본 `org.json` 기준으로 작성했으며,
+> **검증 상태 안내**: SDK 본체(`SunsetGatewayClient.kt`)는 Android 클라이언트 테스트 앱
+> (`clients/android`)의 Gradle 소스셋에 포함돼 CI의 Android 빌드(단위 테스트·디버그 APK)로
+> 컴파일이 검증됩니다. 다만 `ClientTestExample.kt` 예제는 빌드에 포함되지 않으므로,
 > 실제 프로젝트에 넣을 때 컴파일과 동작을 한 번 확인해 주세요.
+> OkHttp 5.5.1과 Android 기본 `org.json` 기준으로 작성했습니다.
 
 ## 왜 경량화했나 (실측)
 
@@ -68,9 +70,9 @@ Android/Kotlin용 단일 파일 클라이언트입니다. `SunsetGatewayClient.k
 ```kotlin
 // build.gradle.kts (app 모듈)
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // 코루틴에서 호출하려면
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }
 ```
 
@@ -191,9 +193,10 @@ JVM에서는 OkHttp와 org.json 의존성을 넣고 `main`을 실행하면 됩�
 SUNSET_GATEWAY_URL=http://localhost:8280 ./gradlew run
 ```
 
-> 이 예제도 위 검증 상태 안내와 마찬가지로 **컴파일 검증을 하지
-> 않았습니다.** SDK 공개 메서드 시그니처에 맞춰 작성했으니,
-> 실제 프로젝트에 넣을 때 컴파일과 동작을 한 번 확인해 주세요.
+> 이 예제는 빌드에 포함되지 않아 **컴파일 검증을 하지 않았습니다.**
+> SDK 본체는 CI의 Android 빌드로 검증되지만, 예제는 SDK 공개 메서드
+> 시그니처에 맞춰 작성했으니 실제 프로젝트에 넣을 때 컴파일과 동작을
+> 한 번 확인해 주세요.
 > 전체 테스트 도구 설명은 [docs/client-test.md](../../docs/client-test.md)를
 > 참고하십시오.
 

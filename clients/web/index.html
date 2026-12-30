@@ -391,8 +391,8 @@ table.cmp tr:last-child td{border-bottom:none}
       <p class="small" style="margin:0 0 8px"><b>방법 1 · 게이트웨이에 오리진 허용</b><br>
       <span class="muted">게이트웨이 실행 환경 변수에 이 페이지의 오리진을 넣고 재시작하십시오. 파일로 연 페이지는 오리진이 <span class="mono">null</span>로 전송됩니다.</span></p>
       <div class="codebox"><pre id="corsSnippet"></pre></div>
-      <p class="small muted" style="margin:8px 0 0">주의: 현재 게이트웨이 CORS는 허용 메서드가 <span class="mono">GET, HEAD, POST</span>뿐이라,
-      다른 오리진에서는 <b>수정(PUT)·삭제(DELETE)</b>가 프리플라이트에서 막힙니다. 그 두 가지는 아래 프록시 경유(같은 오리진)에서 실행하십시오.</p>
+      <p class="small muted" style="margin:8px 0 0">게이트웨이 <span class="mono">CORS_ORIGINS</span>에 이 페이지 오리진을 넣으면
+      <b>수정(PUT)·삭제(DELETE)</b>를 포함한 전 메서드가 프리플라이트에서 허용됩니다. 넣지 않으면 아래 프록시 경유(같은 오리진)로 실행하십시오.</p>
       <hr class="sep">
       <p class="small" style="margin:0 0 8px"><b>방법 2 · 클라이언트 테스트 앱(3201) 프록시 경유</b><br>
       <span class="muted">테스트 앱은 <span class="mono">/gw/* · /health · /ready</span>를 같은 오리진으로 중계하므로 CORS 없이 전 시나리오가 동작합니다.
@@ -1938,7 +1938,7 @@ async function runAll() {
     : `<div class="notice bad"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
        <div><b>${steps.length}단계 중 ${passed}단계 성공했습니다.</b> 실패 단계의 원문은 요청 기록에서 눌러 확인하십시오.
        네트워크/CORS 오류가 많으면 왼쪽 CORS 안내대로 CORS_ORIGINS를 허용하거나 3201 프록시(같은 오리진)로 실행하십시오.
-       수정(PUT)·삭제(DELETE)는 다른 오리진에서 프리플라이트로 막힐 수 있습니다.</div></div>`);
+       CORS_ORIGINS에 이 오리진이 없으면 수정(PUT)·삭제(DELETE)를 포함한 모든 호출이 브라우저에서 막힙니다.</div></div>`);
   $('btnRunAll').disabled = false; $('btnRunAllTop').disabled = false;
   state.runningAll = false;
   renderState();

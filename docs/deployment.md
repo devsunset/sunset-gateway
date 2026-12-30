@@ -351,7 +351,7 @@ curl http://localhost:8280/api/admin/export \
 
 ```bash
 git pull
-./install.sh    # 이미지 재빌드와 재기동, 데이터와 .env는 유지
+./install.sh    # 이미지 재빌드와 재기동, 데이터와 .env는 유지, 옛 프로젝트 이미지는 자동 정리
 ```
 
 스키마는 애플리케이션이 기동 시 맞춥니다. 업그레이드 전에는

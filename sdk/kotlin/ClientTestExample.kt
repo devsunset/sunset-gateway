@@ -20,9 +20,10 @@ import kotlin.system.exitProcess
  *   `SUNSET_ENCRYPTION_KEY`, `SUNSET_APP_ID`로 접속 정보를 바꿀 수 있고,
  *   로컬 주소에서는 데모 키가 기본값입니다.
  *
- * 주의: 이 예제는 저장소 개발 환경에 Kotlin/Android 빌드 도구가 없어
- * 컴파일 검증을 하지 않았습니다. 실제 프로젝트에 넣을 때 한 번
- * 컴파일과 동작을 확인해 주세요.
+ * 주의: SDK 본체(`SunsetGatewayClient.kt`)는 Android 클라이언트 테스트
+ * 앱에 포함돼 CI의 Android 빌드로 컴파일이 검증되지만, 이 예제 파일은
+ * 빌드에 포함되지 않습니다. 실제 프로젝트에 넣을 때 한 번 컴파일과
+ * 동작을 확인해 주세요.
  */
 
 /** 단계 하나의 실행 결과. */

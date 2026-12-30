@@ -110,8 +110,9 @@ func writeEcho(w http.ResponseWriter, r *http.Request, body []byte) {
 	payload, _ := marshalNoEscape(map[string]any{
 		"ok": true, "method": r.Method, "url": r.URL.RequestURI(),
 		"body": string(body), "contentType": nilOrString(r.Header.Get("Content-Type")),
-		"customHeader": nilOrString(r.Header.Get("X-Custom")),
-		"traceparent":  nilOrString(r.Header.Get("Traceparent")),
+		"customHeader":    nilOrString(r.Header.Get("X-Custom")),
+		"contentEncoding": nilOrString(r.Header.Get("Content-Encoding")),
+		"traceparent":     nilOrString(r.Header.Get("Traceparent")),
 	})
 	_, _ = w.Write(payload)
 }
@@ -685,6 +686,168 @@ func TestSessionRateLimitMultipart(t *testing.T) {
 	download := env.request("GET", "/gw/echo/download", nil, env.demoHeaders())
 	if download.status != 200 || string(download.body) != "download-body" {
 		t.Fatalf("download: %d %s", download.status, download.body)
+	}
+}
+
+func gzipForTest(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := gzip.NewWriter(&buffer)
+	if _, err := writer.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+// 표준 Content-Encoding: gzip 요청은 전용 헤더 없이도 게이트웨이가 해제해
+// 평문으로 업스트림에 전달하고, 해제 후에는 표기를 제거해야 합니다.
+func TestStandardContentEncodingGzip(t *testing.T) {
+	env := setupEnv(t)
+	env.createRoute(t, "gzip-std", map[string]any{"encryptionMode": "optional"})
+	jsonHeaders := map[string]string{
+		"X-Api-Key": demoAPIKey, "Content-Type": "application/json",
+		"Content-Encoding": "gzip",
+	}
+
+	// 평문 JSON + 표준 gzip
+	plain := env.rawRequest("POST", "/gw/gzip-std/echo",
+		gzipForTest(t, []byte(`{"hello":"표준 gzip"}`)), jsonHeaders)
+	if plain.status != 200 || plain.json["body"] != `{"hello":"표준 gzip"}` {
+		t.Fatalf("standard gzip plain: %d %s", plain.status, plain.body)
+	}
+	if plain.json["contentEncoding"] != nil {
+		t.Fatalf("content-encoding must be stripped upstream: %s", plain.body)
+	}
+	if plain.json["contentType"] != "application/json" {
+		t.Fatalf("content-type must be preserved: %s", plain.body)
+	}
+
+	// 겹친 표준 gzip(gzip, gzip)도 층수만큼 해제합니다.
+	double := env.rawRequest("POST", "/gw/gzip-std/echo",
+		gzipForTest(t, gzipForTest(t, []byte(`{"n":2}`))),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": "application/json",
+			"Content-Encoding": "gzip, gzip"})
+	if double.status != 200 || double.json["body"] != `{"n":2}` ||
+		double.json["contentEncoding"] != nil {
+		t.Fatalf("double gzip: %d %s", double.status, double.body)
+	}
+
+	// 깨진 gzip은 평문·필드·암호문·멀티파트 모두 400입니다.
+	broken := []byte("this is not gzip")
+	for name, headers := range map[string]map[string]string{
+		"plain": jsonHeaders,
+		"field": {"X-Api-Key": demoAPIKey, "Content-Type": "application/json",
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted-Fields": "secret"},
+		"v2": {"X-Api-Key": demoAPIKey, "Content-Type": v2ContentType,
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted": "v2"},
+		"multipart": {"X-Api-Key": demoAPIKey,
+			"Content-Type":     "multipart/form-data; boundary=----sunsettest",
+			"Content-Encoding": "gzip"},
+	} {
+		resp := env.rawRequest("POST", "/gw/gzip-std/echo", broken, headers)
+		if resp.status != 400 || errorCode(resp) != "CONTENT_ENCODING_INVALID" {
+			t.Fatalf("broken gzip %s: %d %s", name, resp.status, resp.body)
+		}
+	}
+
+	// 필드 암호화 JSON + 표준 gzip(바깥층)
+	secretFrame, err := encryptV2Frame([]byte(`"비밀값"`), demoKeyBytes(),
+		v2Aad("gzip-std", "demo-web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldBody, _ := marshalNoEscape(map[string]any{
+		"name":   "홍길동",
+		"secret": map[string]any{"$enc": base64.RawURLEncoding.EncodeToString(secretFrame)},
+	})
+	field := env.rawRequest("POST", "/gw/gzip-std/echo", gzipForTest(t, fieldBody),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": "application/json",
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted-Fields": "secret"})
+	if field.status != 200 || field.json["contentEncoding"] != nil {
+		t.Fatalf("field+gzip: %d %s", field.status, field.body)
+	}
+	var fieldDecoded map[string]any
+	if err := json.Unmarshal([]byte(field.json["body"].(string)), &fieldDecoded); err != nil ||
+		fieldDecoded["secret"] != "비밀값" || fieldDecoded["name"] != "홍길동" {
+		t.Fatalf("field+gzip body: %v %s", err, field.body)
+	}
+
+	// v2 암호문 바깥층 표준 gzip(전용 헤더 없음)
+	frame, err := encryptV2Frame([]byte(`{"outer":true}`), demoKeyBytes(),
+		v2Aad("gzip-std", "demo-web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := env.rawRequest("POST", "/gw/gzip-std/echo", gzipForTest(t, frame),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": v2ContentType,
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted": "v2"})
+	if outer.status != 200 || outer.json["body"] != `{"outer":true}` ||
+		outer.json["contentEncoding"] != nil {
+		t.Fatalf("v2 outer gzip: %d %s", outer.status, outer.body)
+	}
+
+	// 안쪽 전용 gzip + 바깥 표준 gzip 동시 적용
+	innerFrame, err := encryptV2Frame(
+		gzipForTest(t, []byte(`{"both":true}`)), demoKeyBytes(), v2Aad("gzip-std", "demo-web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := env.rawRequest("POST", "/gw/gzip-std/echo", gzipForTest(t, innerFrame),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": v2ContentType,
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted": "v2",
+			"X-Sunset-Content-Encoding": "gzip"})
+	if both.status != 200 || both.json["body"] != `{"both":true}` ||
+		both.json["contentEncoding"] != nil {
+		t.Fatalf("v2 inner+outer gzip: %d %s", both.status, both.body)
+	}
+
+	// v1 봉투 바깥층 표준 gzip
+	envelope, err := encryptBody([]byte(`{"v1":true}`), demoKeyBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelopeJSON, _ := marshalNoEscape(envelope)
+	v1 := env.rawRequest("POST", "/gw/gzip-std/echo", gzipForTest(t, envelopeJSON),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": "application/json",
+			"Content-Encoding": "gzip", "X-Sunset-Encrypted": "aes-256-gcm"})
+	if v1.status != 200 || v1.json["body"] != `{"v1":true}` ||
+		v1.json["contentEncoding"] != nil {
+		t.Fatalf("v1 outer gzip: %d %s", v1.status, v1.body)
+	}
+
+	// 멀티파트 + 표준 gzip
+	boundary := "----sunsetgzip"
+	payload := strings.Join([]string{
+		"--" + boundary,
+		`Content-Disposition: form-data; name="title"`,
+		"", "제목값",
+		"--" + boundary,
+		`Content-Disposition: form-data; name="file"; filename="hello.txt"`,
+		"Content-Type: text/plain",
+		"", "gzip-multipart-content",
+		"--" + boundary + "--", "",
+	}, "\r\n")
+	upload := env.rawRequest("POST", "/gw/gzip-std/files",
+		gzipForTest(t, []byte(payload)),
+		map[string]string{"X-Api-Key": demoAPIKey,
+			"Content-Type":     "multipart/form-data; boundary=" + boundary,
+			"Content-Encoding": "gzip"})
+	if upload.status != 200 || upload.json["contentEncoding"] != nil ||
+		!strings.Contains(upload.json["body"].(string), "gzip-multipart-content") ||
+		!strings.Contains(upload.json["body"].(string), "제목값") {
+		t.Fatalf("multipart+gzip: %d %s", upload.status, upload.body)
+	}
+
+	// 해제할 수 없는 인코딩의 평문은 표기까지 그대로 통과시킵니다.
+	passthrough := env.rawRequest("POST", "/gw/gzip-std/echo", []byte("raw-br-body"),
+		map[string]string{"X-Api-Key": demoAPIKey, "Content-Type": "text/plain",
+			"Content-Encoding": "br"})
+	if passthrough.status != 200 || passthrough.json["body"] != "raw-br-body" ||
+		passthrough.json["contentEncoding"] != "br" {
+		t.Fatalf("unsupported encoding passthrough: %d %s", passthrough.status, passthrough.body)
 	}
 }
 
