@@ -124,7 +124,7 @@ metadata:
     app.kubernetes.io/name: client-test
     {{- include "sunset-gateway.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.client-test.replicas }}
+  replicas: {{ .Values.clientTest.replicas }}
   selector:
     matchLabels:
       app.kubernetes.io/name: client-test
@@ -143,14 +143,16 @@ spec:
           type: RuntimeDefault
       containers:
         - name: client-test
-          image: "{{ .Values.client-test.image.repository }}{{ .Values.client-test.image.tag | default .Chart.AppVersion | printf ":%s" }}"
-          imagePullPolicy: {{ .Values.client-test.image.pullPolicy }}
+          image: "{{ .Values.clientTest.image.repository }}{{ .Values.clientTest.image.tag | default .Chart.AppVersion | printf ":%s" }}"
+          imagePullPolicy: {{ .Values.clientTest.image.pullPolicy }}
           ports:
             - name: http
-              containerPort: {{ .Values.client-test.port }}
+              containerPort: {{ .Values.clientTest.port }}
           env:
             - name: PORT
-              value: {{ .Values.client-test.port | quote }}
+              value: {{ .Values.clientTest.port | quote }}
+            - name: CLIENT_TEST_PORT
+              value: {{ .Values.clientTest.port | quote }}
           envFrom:
             - configMapRef:
                 name: {{ include "sunset-gateway.fullname" . }}-config
@@ -167,7 +169,7 @@ spec:
             initialDelaySeconds: 25
             periodSeconds: 20
           resources:
-            {{- toYaml .Values.client-test.resources | nindent 12 }}
+            {{- toYaml .Values.clientTest.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
