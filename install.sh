@@ -335,16 +335,20 @@ show_diagnostics() {
 # 기동 성공 후 sunset-gateway 이미지 중 교체된 구버전과 라벨이 붙은
 # dangling 이미지만 정리합니다. 다른 프로젝트 이미지는 건드리지 않으며,
 # 정리 실패는 설치 실패로 이어지지 않습니다.
-OLD_IMAGE_IDS=""
+OLD_IMAGE_IDS=()
 capture_old_images() {
-  OLD_IMAGE_IDS="$(podman images --filter 'reference=sunset-gateway/*' \
-    --format '{{.ID}}' 2>/dev/null | sort -u || true)"
+  OLD_IMAGE_IDS=()
+  local id
+  while IFS= read -r id; do
+    [ -n "$id" ] && OLD_IMAGE_IDS+=("$id")
+  done < <(podman images --filter 'reference=sunset-gateway/*' \
+    --format '{{.ID}}' 2>/dev/null | sort -u || true)
 }
 
 cleanup_old_images() {
   local removed=0 id in_use
   in_use="$(podman ps -a --format '{{.ImageID}}' 2>/dev/null || true)"
-  for id in $OLD_IMAGE_IDS; do
+  for id in "${OLD_IMAGE_IDS[@]}"; do
     # 지금 태그가 가리키는 이미지거나 컨테이너가 쓰는 이미지는 남깁니다.
     if podman images --filter 'reference=sunset-gateway/*' --format '{{.ID}}' 2>/dev/null | grep -qx "$id"; then
       continue
