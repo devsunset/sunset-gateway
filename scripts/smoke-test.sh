@@ -95,6 +95,26 @@ TOKEN="$(printf '%s' "$login_response" | json_get token)"
 AUTH=(-H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json')
 step "로그인 성공, 토큰 발급 확인"
 
+# 첫 로그인 비밀번호 변경이 강제되면 임시로 바꿨다가 원래 비밀번호로 되돌립니다.
+# (변경 전에는 관리자 API가 403으로 막히는 것이 정상 동작입니다.)
+MUST_CHANGE="$(printf '%s' "$login_response" | json_get mustChangePassword)"
+if [ "$MUST_CHANGE" = "True" ] || [ "$MUST_CHANGE" = "true" ]; then
+  step "첫 로그인 비밀번호 변경 강제 확인, 임시 변경 후 원래 비밀번호로 복원"
+  SMOKE_TMP_PASS="${ADMIN_PASSWORD}-smoke1"
+  change_body="$(SMOKE_CUR="$ADMIN_PASSWORD" SMOKE_NEW="$SMOKE_TMP_PASS" python3 -c '
+import json, os
+print(json.dumps({"currentPassword": os.environ["SMOKE_CUR"], "newPassword": os.environ["SMOKE_NEW"]}))
+')"
+  curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$change_body" >/dev/null \
+    || fail "첫 로그인 비밀번호 변경이 실패했습니다."
+  restore_body="$(SMOKE_CUR="$SMOKE_TMP_PASS" SMOKE_NEW="$ADMIN_PASSWORD" python3 -c '
+import json, os
+print(json.dumps({"currentPassword": os.environ["SMOKE_CUR"], "newPassword": os.environ["SMOKE_NEW"]}))
+')"
+  curl -fsS --max-time 10 -X POST "${AUTH[@]}" "$GATEWAY_URL/api/auth/change-password" -d "$restore_body" >/dev/null \
+    || fail "비밀번호 복원이 실패했습니다."
+fi
+
 # 3. 대시보드 요약
 curl -fsS --max-time 10 "${AUTH[@]}" "$GATEWAY_URL/api/dashboard/summary" >/dev/null \
   || fail "대시보드 요약 조회가 실패했습니다."
