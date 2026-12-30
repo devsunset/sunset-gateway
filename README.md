@@ -1,5 +1,7 @@
 # SUNSET GATEWAY
 
+[![CI](https://github.com/devsunset/sunset-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/devsunset/sunset-gateway/actions/workflows/ci.yml)
+
 모바일·웹 클라이언트와 백엔드 서비스 사이를 잇는 API 게이트웨이입니다.
 클라이언트는 게이트웨이 하나만 바라보고, 실제 서비스 주소·인증·속도 제한·로그는
 게이트웨이가 관리합니다. 관리 콘솔에서 라우트와 클라이언트를 등록하면
