@@ -169,7 +169,7 @@ rem %1 = number of bytes. Result is stored in RANDOM_SECRET.
 rem PowerShell stderr goes to a file so failures can be shown as-is.
 set "RANDOM_SECRET="
 if exist "%SECRET_ERROR_FILE%" del /q "%SECRET_ERROR_FILE%" >nul 2>&1
-for /f "delims=" %%S in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$b = New-Object byte[] %1; $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($b); $rng.Dispose(); -join ($b ^| ForEach-Object { $_.ToString('x2') })" 2^>"%SECRET_ERROR_FILE%"') do set "RANDOM_SECRET=%%S"
+for /f "delims=" %%S in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$b = New-Object byte[] %1; $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($b); $rng.Dispose(); [System.BitConverter]::ToString($b).Replace('-','').ToLower()" 2^>"%SECRET_ERROR_FILE%"') do set "RANDOM_SECRET=%%S"
 exit /b 0
 
 :secret_failed
