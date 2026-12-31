@@ -350,10 +350,10 @@ cleanup_old_images() {
   in_use="$(podman ps -a --format '{{.ImageID}}' 2>/dev/null || true)"
   for id in "${OLD_IMAGE_IDS[@]}"; do
     # 지금 태그가 가리키는 이미지거나 컨테이너가 쓰는 이미지는 남깁니다.
-    if podman images --filter 'reference=sunset-gateway/*' --format '{{.ID}}' 2>/dev/null | grep -qx "$id"; then
+    if grep -qx "$id" <<<"$(podman images --filter 'reference=sunset-gateway/*' --format '{{.ID}}' 2>/dev/null)"; then
       continue
     fi
-    if echo "$in_use" | grep -q "$id"; then continue; fi
+    if grep -q "$id" <<<"$in_use"; then continue; fi
     if podman rmi "$id" >/dev/null 2>&1; then
       log "옛 이미지 정리: $id"
       removed=$((removed + 1))
