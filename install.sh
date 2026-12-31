@@ -366,7 +366,11 @@ cleanup_old_images() {
   pruned="$(podman image prune --force --filter 'label=org.sunset.project=sunset-gateway' 2>/dev/null || true)"
   if [ -n "$pruned" ]; then
     log "라벨 dangling 이미지 정리:"
-    echo "$pruned" | sed 's/^/[install]   /'
+    while IFS= read -r line; do
+      [ -n "$line" ] && log "  $line"
+    done <<EOF_PRUNED
+$pruned
+EOF_PRUNED
   fi
   if [ "$removed" -eq 0 ] && [ -z "$pruned" ]; then
     log "정리할 옛 이미지가 없습니다."
